@@ -19,6 +19,7 @@
     maxRecallScenes: 3,     // fastRecall로 한 턴에 떠올릴 최대 장면 수
     minRecallScore: 2.6,    // fastRecall 최소 매칭 점수
     modelId: "",            // 장면 접기·요약 분류에 사용할 db.connections[].id
+    hiddenPeople: [],       // 상단 인물 목록에서 숨긴 이름들
     lastFoldedIndex: -1,    // 마지막으로 장면 접기 완료된 msg_index
     lastFoldedMsgId: "",    // 마지막으로 장면 접기 완료된 message_id
     lastFoldedAt: 0
@@ -40,6 +41,9 @@
         ? Number(s.minRecallScore)
         : DEFAULT_SETTINGS.minRecallScore,
       modelId: String(s.modelId || ""),
+      hiddenPeople: Array.isArray(s.hiddenPeople)
+        ? [...new Set(s.hiddenPeople.map((v) => String(v || "").trim()).filter(Boolean))]
+        : [],
       lastFoldedIndex: Number.isFinite(Number(s.lastFoldedIndex)) ? Number(s.lastFoldedIndex) : -1,
       lastFoldedMsgId: String(s.lastFoldedMsgId || ""),
       lastFoldedAt: Math.max(0, Number(s.lastFoldedAt) || 0)
