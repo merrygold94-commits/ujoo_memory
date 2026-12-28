@@ -1,0 +1,333 @@
+/* 우주서재 (ujoo_memory) - src/core.js
+   순수 데이터 정규화, ID 생성, JSON 파싱, 캐시 친화적 프롬프트 렌더러 */
+(function () {
+  const NS = (window.__ujooMemModules = window.__ujooMemModules || {});
+
+  function genId(prefix) {
+    return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function normalizeThread(raw) {
+    const kinds = NS.config.KIND_LIST;
+    const t = raw && typeof raw === "object" ? raw : {};
+    return {
+      id: String(t.id || genId("th")),
+      kind: kinds.includes(t.kind) ? t.kind : "pending",
+      title: String(t.title || "").trim().slice(0, 140),
+      detail: String(t.detail || "").trim().slice(0, 600),
+      status: t.status === "resolved" ? "resolved" : "open",
+      updatedAt: Number(t.updatedAt) || Date.now()
+    };
+  }
+
+  function normalizeFact(raw) {
+    if (typeof raw === "string") {
+      return { id: genId("ft"), text: raw.trim().slice(0, 400), who: "", updatedAt: Date.now() };
+    }
+    const f = raw && typeof raw === "object" ? raw : {};
+    return {
+      id: String(f.id || genId("ft")),
+      text: String(f.text || "").trim().slice(0, 400),
+      who: String(f.who || "").trim().slice(0, 80),
+      updatedAt: Number(f.updatedAt) || Date.now()
+    };
+  }
+
+  function normalizeScene(raw) {
+    const s = raw && typeof raw === "object" ? raw : {};
+    const events = Array.isArray(s.events)
+      ? s.events.map((e) => String(typeof e === "string" ? e : (e?.text || "")).trim()).filter(Boolean).slice(0, 10)
+      : [];
+    const keywords = Array.isArray(s.keywords)
+      ? [...new Set(s.keywords.map((k) => String(k || "").trim()).filter(Boolean))].slice(0, 16)
+      : [];
+    return {
+      scene_id: String(s.scene_id || s.id || genId("sc")),
+      title: String(s.title || "제목 없는 장면").trim().slice(0, 120),
+      summary: String(s.summary || "").trim().slice(0, 1200),
+      time_label: String(s.time_label || s.time || "").trim().slice(0, 100),
+      place: String(s.place || "").trim().slice(0, 100),
+      events,
+      keywords,
+      start_index: s.start_index != null && Number.isFinite(Number(s.start_index)) ? Number(s.start_index) : null,
+      end_index: s.end_index != null && Number.isFinite(Number(s.end_index)) ? Number(s.end_index) : null,
+      source: ["auto", "manual", "import"].includes(s.source) ? s.source : "auto",
+      created_at: s.created_at || new Date().toISOString(),
+      updated_at: s.updated_at || new Date().toISOString()
+    };
+  }
+
+  function emptyLedger(chatId) {
+    return {
+      chat_id: String(chatId || ""),
+      threads: [],
+      facts: [],
+      settings: NS.config.normalizeSettings({})
+    };
+  }
+
+  /** 고정 기억 (history 앞 주입 → 장면 접기 전까지 변하지 않아 캐시 유지에 유리) */
+  function renderStableMemory(ledger) {
+    if (!ledger || ledger.settings?.enabled === false) return "";
+    const labels = NS.config.KIND_LABELS;
+    const openThreads = (Array.isArray(ledger.threads) ? ledger.threads : []).filter((t) => t && t.status !== "resolved" && (t.title || t.detail));
+    const facts = (Array.isArray(ledger.facts) ? ledger.facts : []).filter((f) => f && f.text);
+    if (!openThreads.length && !facts.length) return "";
+
+    const lines = [];
+    if (openThreads.length) {
+      lines.push("[아직 끝나지 않은 일 / 유지 중인 상태]");
+      for (const t of openThreads) {
+        const tag = labels[t.kind] || "메모";
+        const body = [t.title, t.detail].filter(Boolean).join(" — ");
+        lines.push(`- (${tag}) ${body}`);
+      }
+    }
+    if (facts.length) {
+      if (lines.length) lines.push("");
+      lines.push("[기억해야 할 핵심 사실]");
+      for (const f of facts) {
+        lines.push(`- ${f.who ? `[${f.who}] ` : ""}${f.text}`);
+      }
+    }
+    return lines.join("\n");
+  }
+
+  /** 동적 회상 기억 (history 뒤 / 현재 사용자 메시지 직전 주입 → 앞쪽 캐시를 깨지 않음) */
+  function renderRecalledMemory(scenes) {
+    const list = Array.isArray(scenes) ? scenes.filter(Boolean) : [];
+    if (!list.length) return "";
+    const lines = ["[지금 대화와 관련해 떠오른 과거 장면]"];
+    for (const s of list) {
+      const meta = [s.time_label, s.place].filter(Boolean).join(" · ");
+      lines.push(`\n• ${s.title}${meta ? ` (${meta})` : ""}`);
+      if (s.summary) lines.push(`  요약: ${s.summary}`);
+      if (Array.isArray(s.events) && s.events.length) {
+        for (const ev of s.events.slice(0, 6)) {
+          lines.push(`  - ${ev}`);
+        }
+      }
+    }
+    return lines.join("\n").trim();
+  }
+
+  function repairCommonJson(str) {
+    // 1) 스마트 따옴표가 키/값 경계가 아니라 문자열 내부에 섞인 경우는 유지, BOM 제거
+    let s = String(str || "").replace(/^\uFEFF/, "").trim();
+    // 2) trailing comma 제거: ,] 또는 ,}
+    s = s.replace(/,\s*([}\]])/g, "$1");
+    // 3) 문자열 리터럴 내부의 제어문자(생 줄바꿈/탭) 이스케이프 + 누락된 닫는 따옴표 보정
+    let out = "";
+    let inStr = false;
+    let escaped = false;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (escaped) { out += ch; escaped = false; continue; }
+      if (inStr) {
+        if (ch === "\\") { out += ch; escaped = true; continue; }
+        if (ch === "\n") { out += "\\n"; continue; }
+        if (ch === "\r") { out += "\\r"; continue; }
+        if (ch === "\t") { out += "\\t"; continue; }
+        if (ch === '"') {
+          // 뒤에 공백을 건너뛰고 : , } ] 가 오면 정상 종료, 아니면 문자열 내부의 이스케이프 누락 따옴표로 간주
+          let j = i + 1;
+          while (j < s.length && /\s/.test(s[j])) j++;
+          const next = s[j] || "";
+          if (next === ":" || next === "," || next === "}" || next === "]" || next === "") {
+            inStr = false;
+            out += ch;
+          } else {
+            out += '\\"';
+          }
+          continue;
+        }
+        out += ch;
+      } else {
+        if (ch === '"') inStr = true;
+        out += ch;
+      }
+    }
+    return out;
+  }
+
+  function extractObjectsInArray(raw, key) {
+    const re = new RegExp(`"${key}"\\s*:\\s*\\[`);
+    const m = re.exec(raw);
+    if (!m) return [];
+    const start = m.index + m[0].length;
+    const items = [];
+    let i = start;
+    let depth = 0;
+    let objStart = -1;
+    let inStr = false;
+    let escaped = false;
+    for (; i < raw.length; i++) {
+      const ch = raw[i];
+      if (escaped) { escaped = false; continue; }
+      if (inStr) {
+        if (ch === "\\") escaped = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') { inStr = true; continue; }
+      if (ch === "{") {
+        if (depth === 0) objStart = i;
+        depth++;
+      } else if (ch === "}") {
+        if (depth > 0) depth--;
+        if (depth === 0 && objStart >= 0) {
+          const chunk = raw.slice(objStart, i + 1);
+          try {
+            items.push(JSON.parse(chunk));
+          } catch (_) {
+            try { items.push(JSON.parse(repairCommonJson(chunk))); } catch (_) {}
+          }
+          objStart = -1;
+        }
+      } else if (ch === "]" && depth === 0) {
+        break;
+      }
+    }
+    return items;
+  }
+
+  function extractJsonObject(raw) {
+    const text = String(raw || "").trim();
+    if (!text) throw new Error("AI 응답이 비어 있습니다.");
+    const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    const candidate = fenced ? fenced[1].trim() : text;
+    const first = candidate.indexOf("{");
+    const last = candidate.lastIndexOf("}");
+    const slice = (first >= 0 && last > first) ? candidate.slice(first, last + 1) : candidate;
+
+    // 1차: 표준 JSON 파싱
+    try { return JSON.parse(slice); } catch (_) {}
+
+    // 2차: 흔한 문법 실수(트레일링 콤마, 생 줄바꿈, 내부 따옴표) 자동 복구
+    const repaired = repairCommonJson(slice);
+    try { return JSON.parse(repaired); } catch (_) {}
+
+    // 3차: 응답이 중간에 잘렸거나 일부 요소만 망가진 경우, 정상 완성된 장면/장부/사실만 살려냄 (돈 낭비 방지!)
+    const salvaged = {};
+    let salvagedCount = 0;
+    for (const k of ["scenes", "threads", "new_threads", "facts", "new_facts", "add_facts", "update_facts", "add_threads", "update_threads", "add_scenes", "update_scenes"]) {
+      const arr = extractObjectsInArray(repaired, k);
+      if (arr.length) {
+        salvaged[k] = arr;
+        salvagedCount += arr.length;
+      }
+    }
+    if (salvagedCount > 0) {
+      salvaged.__salvaged = true;
+      return salvaged;
+    }
+
+    // 최종 실패 시 원인을 구체적으로 알림
+    try {
+      JSON.parse(slice);
+    } catch (err) {
+      throw new Error(`AI 응답 JSON 해석 실패: ${err.message}`);
+    }
+    throw new Error("AI 응답에서 JSON을 해석하지 못했습니다.");
+  }
+
+  async function callJsonWithFallback({ connection, messages, maxTokens = 4096, temperature = 0.2, retries = 1 }) {
+    const connEffort = String(connection?.reasoningEffort || "default").trim().toLowerCase();
+    const params = {
+      max_tokens: maxTokens,
+      temperature,
+      response_format: { type: "json_object" }
+    };
+    // 사용자가 모델 연결에 직접 지정한 추론 세기가 있을 때만 존중 (임의로 low로 낮추지 않음!)
+    if (connEffort && connEffort !== "default") {
+      params.reasoning = { effort: connEffort };
+    }
+
+    const doFetch = async (p) => {
+      try {
+        return await window.__ujooChatFetch({ connection, messages, parameters: p });
+      } catch (err) {
+        if (/response_format|json_object|unsupported|invalid.*parameter/i.test(String(err?.message || ""))) {
+          const withoutFmt = { ...p };
+          delete withoutFmt.response_format;
+          return await window.__ujooChatFetch({ connection, messages, parameters: withoutFmt });
+        }
+        throw err;
+      }
+    };
+
+    let lastErr = null;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        const response = await doFetch(params);
+        const text = await readSSEText(response);
+        if (!String(text || "").trim()) {
+          throw new Error("모델에서 빈 응답이 돌아왔어요.");
+        }
+        return text;
+      } catch (err) {
+        lastErr = err;
+        const msg = String(err?.message || "");
+        const isTransient = /\b(429|500|502|503|504)\b|네트워크|빈 응답|Failed to fetch/i.test(msg);
+        if (attempt < retries && isTransient) {
+          await new Promise((r) => setTimeout(r, 2500));
+          continue;
+        }
+        throw err;
+      }
+    }
+    throw lastErr || new Error("AI 요청에 실패했습니다.");
+  }
+
+  async function readSSEText(response) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let out = "";
+    const parse = (chunk) => {
+      for (const line of chunk.split(/\r?\n/)) {
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (!data || data === "[DONE]") continue;
+        let obj;
+        try { obj = JSON.parse(data); } catch (_) { continue; }
+        if (obj.error) throw new Error(obj.error.message || "모델 스트리밍 오류");
+        const delta = obj.choices?.[0]?.delta?.content;
+        if (typeof delta === "string") out += delta;
+      }
+    };
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const chunks = buffer.split(/\r?\n\r?\n/);
+      buffer = chunks.pop() || "";
+      chunks.forEach(parse);
+    }
+    if (buffer.trim()) parse(buffer);
+    return out;
+  }
+
+  NS.core = {
+    genId,
+    escapeHtml,
+    normalizeThread,
+    normalizeFact,
+    normalizeScene,
+    emptyLedger,
+    renderStableMemory,
+    renderRecalledMemory,
+    extractJsonObject,
+    readSSEText,
+    callJsonWithFallback
+  };
+})();
