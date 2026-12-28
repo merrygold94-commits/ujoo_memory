@@ -11,7 +11,7 @@
   const BTN_ID = "ujoo-mem-btn";
   const OVERLAY_ID = "ujoo-mem-overlay";
 
-  let mainView = "memory";       // memory | manage
+  let mainView = "memory";       // memory | manage | preview
   let focusPerson = "__all__";   // "__all__" | name
   let onlyRecalled = false;
   let expandThreads = false;
@@ -27,6 +27,7 @@
   let correctBusy = false;
   let statusMessage = "";
   let sceneFilter = "";
+  let previewQuery = "";
   let rafId = null;
   let lastChatId = null;
   let lastMenuBtn = null;
@@ -639,16 +640,105 @@
       .um-menu-card b { display: block; font-size: 13.8px; margin-bottom: 3px; }
       .um-menu-card span { font-size: 11.8px; color: #9696a5; }
       .um-preview {
-        background: #121218;
-        border: 1px solid #2a2a36;
-        border-radius: 10px;
-        padding: 10px;
-        font-size: 11.8px;
-        line-height: 1.55;
-        color: #cfcfde;
+        background: #12101a;
+        border: 1px solid #2e2942;
+        border-radius: 12px;
+        padding: 13px 14px;
+        font-size: 12.6px;
+        line-height: 1.65;
+        color: #ddd8ef;
         white-space: pre-wrap;
-        max-height: 160px;
-        overflow-y: auto;
+        word-break: break-word;
+        min-height: 110px;
+      }
+      .um-stat-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+      }
+      .um-stat {
+        background: #1f1c2b;
+        border: 1px solid #302b44;
+        border-radius: 12px;
+        padding: 10px;
+        text-align: center;
+      }
+      .um-stat b {
+        display: block;
+        font-size: 15px;
+        color: #f3efff;
+      }
+      .um-stat span {
+        display: block;
+        margin-top: 2px;
+        font-size: 11px;
+        color: #9e96b8;
+      }
+      .um-kind-badge {
+        display: inline-block;
+        font-size: 10.5px;
+        font-weight: 700;
+        padding: 1.5px 6px;
+        border-radius: 6px;
+        margin-right: 6px;
+        vertical-align: 1px;
+        background: #2e2647;
+        color: #cbb2ff;
+      }
+      .um-kind-badge.promise { background: #26314c; color: #9fc5ff; }
+      .um-kind-badge.emotion { background: #3f2439; color: #f6b3e1; }
+      .um-kind-badge.secret { background: #382c1f; color: #f4d089; }
+      .um-kind-badge.state { background: #1f3632; color: #96e6d4; }
+      .um-kw-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-top: 2px;
+      }
+      .um-kw {
+        font-size: 10.5px;
+        padding: 1px 7px;
+        border-radius: 999px;
+        background: #292638;
+        color: #b4accb;
+      }
+      .um-why-card {
+        background: #1d1a28;
+        border: 1px solid #322c49;
+        border-radius: 12px;
+        padding: 10px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .um-why-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font-size: 12.8px;
+        font-weight: 700;
+        color: #efeaff;
+      }
+      .um-score {
+        font-size: 11px;
+        color: #cbb2ff;
+        background: #332752;
+        padding: 2px 8px;
+        border-radius: 999px;
+        white-space: nowrap;
+      }
+      .um-search-input {
+        width: 100%;
+        box-sizing: border-box;
+        background: #181622;
+        color: #f0eff6;
+        border: 1px solid #302c42;
+        border-radius: 10px;
+        padding: 8px 11px;
+        font: inherit;
+        font-size: 12.5px;
+        outline: none;
       }
       .um-muted { font-size: 11.8px; color: #9696a5; line-height: 1.5; }
       @media (max-width: 480px) { .um-grid2 { grid-template-columns: 1fr; } }
@@ -955,14 +1045,15 @@
       if (editingItem?.type === "thread" && editingItem.id === t.id) return renderThreadEditor(t);
       const isRes = t.status === "resolved";
       const isSecret = t.kind === "secret" && !isRes;
+      const kindLabel = NS.config.KIND_LABELS[t.kind] || t.kind;
       return `
         <div class="um-thread-row ${isRes ? "is-resolved" : ""}">
           <button type="button" class="um-check-btn ${isRes ? "done" : (isSecret ? "secret" : "")}" data-act="toggle-thread" data-id="${e(t.id)}" title="${isRes ? "다시 열기" : "끝남 처리"}">
             ${isRes ? "✓" : (isSecret ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>` : "")}
           </button>
           <div class="um-thread-body" data-act="edit-thread" data-id="${e(t.id)}">
-            <div class="um-thread-text">${e(t.title || t.detail)}</div>
-            ${t.title && t.detail ? `<div class="um-thread-meta">◷ ${e(t.detail)}</div>` : (t.kind !== "pending" ? `<div class="um-thread-meta">${e(NS.config.KIND_LABELS[t.kind] || t.kind)}</div>` : "")}
+            <div class="um-thread-text"><span class="um-kind-badge ${e(t.kind)}">${e(kindLabel)}</span>${e(t.title || t.detail)}</div>
+            ${t.title && t.detail ? `<div class="um-thread-meta">◷ ${e(t.detail)}</div>` : ""}
           </div>
         </div>`;
     }).join("");
@@ -977,8 +1068,13 @@
         </div>`;
     }).join("");
 
-    // 3) 지난 이야기
-    const scenesHtml = shownScenes.map((s) => {
+    // 3) 지난 이야기 (키워드 검색 필터 지원)
+    const sf = sceneFilter.trim().toLowerCase();
+    const filteredScenes = sf
+      ? visibleScenes.filter((s) => `${s.title} ${s.place} ${s.time_label} ${s.summary} ${(s.events || []).join(" ")} ${(s.keywords || []).join(" ")}`.toLowerCase().includes(sf))
+      : visibleScenes;
+    const shownScenesFinal = expandScenes ? filteredScenes.slice().reverse() : filteredScenes.slice().reverse().slice(0, 5);
+    const scenesHtml = shownScenesFinal.map((s) => {
       if (editingItem?.type === "scene" && editingItem.id === s.scene_id) return renderSceneEditor(s);
       const isRecalled = recalledSet.has(s.scene_id);
       const turnLabel = s.start_index != null && s.end_index != null
@@ -993,6 +1089,7 @@
           <div class="um-scene-title">${s.time_label ? `<span class="um-scene-time">${e(s.time_label)}</span>` : ""}${e(s.title)}</div>
           ${s.summary ? `<div class="um-scene-text">${e(s.summary)}</div>` : ""}
           ${Array.isArray(s.events) && s.events.length ? `<ul class="um-scene-events">${s.events.slice(0, 4).map((ev) => `<li>${e(ev)}</li>`).join("")}</ul>` : ""}
+          ${Array.isArray(s.keywords) && s.keywords.length ? `<div class="um-kw-row">${s.keywords.slice(0, 8).map((k) => `<span class="um-kw">#${e(k)}</span>`).join("")}</div>` : ""}
         </div>`;
     }).join("");
 
@@ -1034,13 +1131,14 @@
 
         <section class="um-sec">
           <div class="um-sec-head">
-            <span class="um-sec-title">${e(scenesHeading)} <span class="um-sec-count">${visibleScenes.length}</span></span>
+            <span class="um-sec-title">${e(scenesHeading)} <span class="um-sec-count">${filteredScenes.length}</span></span>
             <button type="button" class="um-pill-btn ${onlyRecalled ? "active" : ""}" data-act="toggle-recalled">방금 떠올린 기억 ${recalledInView}</button>
           </div>
-          ${shownScenes.length
+          ${visibleScenes.length > 0 ? `<input type="text" id="umSceneSearch" class="um-search-input" value="${e(sceneFilter)}" placeholder="장면 제목·키워드·장소 검색…">` : ""}
+          ${shownScenesFinal.length
             ? `${scenesHtml}
-               ${visibleScenes.length > 5 ? `<div class="um-group"><button type="button" class="um-expand-row" style="border-top:none" data-act="expand-scenes"><span>${expandScenes ? "접기" : `${visibleScenes.length - 5}개 더 보기`}</span><span>${expandScenes ? "⌃" : "⌄"}</span></button></div>` : ""}`
-            : `<div class="um-empty">${onlyRecalled ? "현재 대화와 맞물려 떠오른 과거 기억이 없어요." : "저장된 지난 이야기가 없어요. [관리 → 기존 요약에서 가져오기]로 바로 채울 수 있어요."}</div>`}
+               ${filteredScenes.length > 5 ? `<div class="um-group"><button type="button" class="um-expand-row" style="border-top:none" data-act="expand-scenes"><span>${expandScenes ? "접기" : `${filteredScenes.length - 5}개 더 보기`}</span><span>${expandScenes ? "⌃" : "⌄"}</span></button></div>` : ""}`
+            : `<div class="um-empty">${onlyRecalled ? "현재 대화와 맞물려 떠오른 과거 기억이 없어요." : (sf ? "검색 조건에 맞는 장면이 없어요." : "저장된 지난 이야기가 없어요. [관리 → 기존 요약에서 가져오기]로 바로 채울 수 있어요.")}</div>`}
         </section>
 
         <button type="button" class="um-manage-link" data-act="open-manage">
@@ -1111,10 +1209,6 @@
 
     if (manageSection === "settings") {
       const conns = NS.config.getSelectableConnections();
-      const stablePreview = NS.core.renderStableMemory(entry.ledger) || "(현재 고정 기억 없음)";
-      const lastUser = (ch?.messages || []).slice().reverse().find((m) => m && m.role === "user")?.text || "";
-      const recalled = NS.recall.fastRecall(entry.scenes, entry.ledger, ch?.messages || [], lastUser, s);
-      const recallPreview = recalled.length ? NS.core.renderRecalledMemory(recalled.map((x) => x.scene)) : "(현재 떠오른 기억 없음)";
       return `<div class="um-scroll">
         ${backBtn}
         <label class="um-menu-card" style="cursor:pointer">
@@ -1142,10 +1236,9 @@
             <button type="button" class="um-btn primary" data-act="save-settings">저장</button>
           </div>
         </div>
-        <div class="um-sec-title" style="font-size:13px">고정 기억 미리보기 (history 앞 / 캐시 유지)</div>
-        <div class="um-preview">${e(stablePreview)}</div>
-        <div class="um-sec-title" style="font-size:13px">동적 회상 미리보기 (history 뒤 / 캐시 보존)</div>
-        <div class="um-preview">${e(recallPreview)}</div>
+        <button type="button" class="um-menu-card" data-main="preview" style="margin-top:6px">
+          <div><b>프롬프트 주입 · 캐시 미리보기 열기</b><span>고정 기억 / 동적 회상 원문과 매칭 키워드 확인</span></div><span>›</span>
+        </button>
       </div>`;
     }
 
@@ -1155,7 +1248,7 @@
         <div><b>기존 요약에서 가져오기</b><span>기존 타임라인을 붙여넣어 장면·장부로 자동 분류</span></div><span>›</span>
       </button>
       <button type="button" class="um-menu-card" data-go="settings">
-        <div><b>자동 정리 및 모델 설정</b><span>창 크기(${s.windowTurns}턴) · 주기(${s.foldThresholdTurns}턴) · 캐시 미리보기</span></div><span>›</span>
+        <div><b>자동 정리 및 모델 설정</b><span>창 크기(${s.windowTurns}턴) · 주기(${s.foldThresholdTurns}턴)</span></div><span>›</span>
       </button>
       <div class="um-sec-head" style="margin-top:6px"><span class="um-sec-title" style="font-size:13.5px">직접 추가 / 보기 옵션</span></div>
       <div class="um-grid2">
@@ -1167,6 +1260,76 @@
         <button type="button" class="um-btn" data-act="toggle-resolved">${showResolved ? "해결됨 숨기기" : "해결된 일 함께 보기"}</button>
       </div>
     </div>`;
+  }
+
+  function estimateTokens(text) {
+    const t = String(text || "");
+    if (!t) return 0;
+    const wide = (t.match(/[가-힣ㄱ-ㅎㅏ-ㅣ\u3000-\u9fff]/g) || []).length;
+    return Math.ceil(wide * 1.1 + (t.length - wide) / 4);
+  }
+
+  function renderPreviewView(c, ch, entry) {
+    const e = NS.core.escapeHtml;
+    const s = entry.ledger.settings;
+    const stableText = NS.core.renderStableMemory(entry.ledger);
+    const lastUser = previewQuery.trim()
+      || (ch?.messages || []).slice().reverse().find((m) => m && m.role === "user")?.text
+      || "";
+    const recalled = NS.recall.fastRecall(entry.scenes || [], entry.ledger, ch?.messages || [], lastUser, s);
+    const recallText = recalled.length ? NS.core.renderRecalledMemory(recalled.map((x) => x.scene)) : "";
+    const stableTok = estimateTokens(stableText);
+    const recallTok = estimateTokens(recallText);
+
+    const whyCards = recalled.map((row) => `
+      <div class="um-why-card">
+        <div class="um-why-head">
+          <span>${e(row.scene.title)}</span>
+          <span class="um-score">점수 ${row.score.toFixed(1)}</span>
+        </div>
+        ${Array.isArray(row.matched) && row.matched.length
+          ? `<div class="um-kw-row">${row.matched.map((k) => `<span class="um-kw">#${e(k)}</span>`).join("")}</div>`
+          : `<div class="um-muted">일치 키워드 정보 없음</div>`}
+      </div>`).join("");
+
+    return `
+      <div class="um-scroll">
+        <div class="um-stat-grid">
+          <div class="um-stat"><b>~${stableTok.toLocaleString()}</b><span>고정 기억 토큰</span></div>
+          <div class="um-stat"><b>~${recallTok.toLocaleString()}</b><span>동적 회상 토큰</span></div>
+          <div class="um-stat"><b>${recalled.length}개</b><span>떠오른 장면</span></div>
+        </div>
+
+        <div class="um-sec">
+          <div class="um-sec-head">
+            <span class="um-sec-title" style="font-size:13.8px">회상 테스트 입력</span>
+            ${previewQuery ? `<button type="button" class="um-pill-btn" data-act="clear-preview-q">최근 대화로</button>` : ""}
+          </div>
+          <input type="text" id="umPreviewQuery" class="um-search-input" value="${e(previewQuery)}" placeholder="비워 두면 최근 대화 기준 · 예) 옥상 반지 기억해?">
+        </div>
+
+        <div class="um-sec">
+          <div class="um-sec-head">
+            <span class="um-sec-title" style="font-size:14px">① 고정 기억 <span class="um-sec-count">history 앞 · 캐시 유지</span></span>
+            <button type="button" class="um-pill-btn" data-act="copy-stable">복사</button>
+          </div>
+          <div class="um-preview">${e(stableText || "(현재 주입되는 고정 기억이 없어요.)")}</div>
+        </div>
+
+        <div class="um-sec">
+          <div class="um-sec-head">
+            <span class="um-sec-title" style="font-size:14px">② 동적 회상 <span class="um-sec-count">history 뒤 · 캐시 보존</span></span>
+            <button type="button" class="um-pill-btn" data-act="copy-recall">복사</button>
+          </div>
+          ${whyCards ? `<div style="display:flex;flex-direction:column;gap:6px">${whyCards}</div>` : ""}
+          <div class="um-preview">${e(recallText || "(현재 대화와 키워드가 맞는 과거 장면이 없어요.)")}</div>
+        </div>
+
+        <div class="um-info">
+          ① <b>고정 기억</b>은 장면 접기·장부 수정 때만 바뀌어 프롬프트 캐시 구간에 안전하게 남습니다.<br>
+          ② <b>동적 회상</b>은 대화 기록 맨 뒤, 방금 보낸 메시지 직전에 붙기 때문에 매 턴 바뀌어도 앞쪽 캐시가 깨지지 않습니다.
+        </div>
+      </div>`;
   }
 
   function renderModal() {
@@ -1187,7 +1350,9 @@
       } else {
         body = mainView === "memory"
           ? renderMemoryView(c, ch, persona, entry)
-          : renderManageView(c, ch, entry);
+          : mainView === "preview"
+            ? renderPreviewView(c, ch, entry)
+            : renderManageView(c, ch, entry);
       }
     }
 
@@ -1196,6 +1361,7 @@
         <div class="um-top-tabs">
           <button type="button" class="um-top-tab ${mainView === "memory" ? "active" : ""}" data-main="memory">기억</button>
           <button type="button" class="um-top-tab ${mainView === "manage" ? "active" : ""}" data-main="manage">관리</button>
+          <button type="button" class="um-top-tab ${mainView === "preview" ? "active" : ""}" data-main="preview">미리보기</button>
         </div>
         <button type="button" class="um-close-x" data-act="close" aria-label="닫기">✕</button>
       </div>
@@ -1248,6 +1414,28 @@
       });
     }
 
+    const sceneSearch = sheet.querySelector("#umSceneSearch");
+    if (sceneSearch) {
+      sceneSearch.addEventListener("input", (ev) => {
+        sceneFilter = ev.target.value;
+        const pos = ev.target.selectionStart;
+        renderModal();
+        const next = document.getElementById("umSceneSearch");
+        if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+      });
+    }
+
+    const previewInput = sheet.querySelector("#umPreviewQuery");
+    if (previewInput) {
+      previewInput.addEventListener("input", (ev) => {
+        previewQuery = ev.target.value;
+        const pos = ev.target.selectionStart;
+        renderModal();
+        const next = document.getElementById("umPreviewQuery");
+        if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+      });
+    }
+
     sheet.querySelectorAll("[data-act]").forEach((el) => {
       el.addEventListener("click", async (ev) => {
         ev.stopPropagation();
@@ -1257,6 +1445,22 @@
         if (!ch || !entry) return;
 
         try {
+          if (act === "clear-preview-q") { previewQuery = ""; return renderModal(); }
+          if (act === "copy-stable" || act === "copy-recall") {
+            const s = entry.ledger.settings;
+            const lastUser = previewQuery.trim() || (ch?.messages || []).slice().reverse().find((m) => m && m.role === "user")?.text || "";
+            const txt = act === "copy-stable"
+              ? NS.core.renderStableMemory(entry.ledger)
+              : NS.core.renderRecalledMemory(NS.recall.fastRecall(entry.scenes || [], entry.ledger, ch?.messages || [], lastUser, s).map((x) => x.scene));
+            if (!txt) return showNotice("복사할 내용이 없어요.");
+            try {
+              await navigator.clipboard.writeText(txt);
+              showNotice("클립보드에 복사했어요.");
+            } catch (_) {
+              showNotice("복사에 실패했어요.", true);
+            }
+            return;
+          }
           if (act === "retry-load") { await NS.db.ensureLoaded(ch.id, { force: true }); return renderModal(); }
           if (act === "toggle-tip") { showCacheTip = !showCacheTip; return renderModal(); }
           if (act === "toggle-recalled") { onlyRecalled = !onlyRecalled; return renderModal(); }

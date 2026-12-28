@@ -76,21 +76,26 @@
     const total = list.length;
     const scored = list.map((scene, i) => {
       let score = 0;
+      const matched = [];
       const bag = docBags[i];
       for (const w of bag) {
         if (!queryTokens.has(w)) continue;
         const idf = Math.log((total + 1.5) / (df.get(w) || 1)) + 0.35;
         score += idf * wordWeight(w);
+        if (matched.length < 6) matched.push(w);
       }
       // 키워드 태그에 정확히 걸리면 추가 가산점
       if (Array.isArray(scene.keywords)) {
         const lowerQuery = `${recentTail} ${currentText || ""}`.toLowerCase();
         for (const kw of scene.keywords) {
           const k = String(kw || "").trim().toLowerCase();
-          if (k.length >= 2 && lowerQuery.includes(k)) score += 2.2;
+          if (k.length >= 2 && lowerQuery.includes(k)) {
+            score += 2.2;
+            if (!matched.includes(k)) matched.unshift(k);
+          }
         }
       }
-      return { scene, score };
+      return { scene, score, matched: matched.slice(0, 6) };
     });
 
     // 열려 있는 장부 항목 제목이 현재 대화에 등장하면 관련 장면에 가산점
@@ -102,7 +107,12 @@
       for (const row of scored) {
         const sTokens = tokenize(`${row.scene.title} ${row.scene.summary}`);
         const matchScene = [...tTokens].filter((w) => sTokens.has(w)).length;
-        if (matchScene >= 1) row.score += Math.min(2.5, hitCount * 0.9);
+        if (matchScene >= 1) {
+          row.score += Math.min(2.5, hitCount * 0.9);
+          if (t.title && !row.matched.includes(`장부:${t.title.slice(0, 10)}`)) {
+            row.matched.push(`장부:${t.title.slice(0, 10)}`);
+          }
+        }
       }
     }
 
