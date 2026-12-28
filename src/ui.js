@@ -1,0 +1,1541 @@
+/* 우주서재 (ujoo_memory) - src/ui.js
+   유니챗 스타일의 깔끔한 다크 기억 시트 + 기억 서재의 수동 편집·회상 필터·캐시 미리보기
+   - 채팅방 상단 우측 카톡창 아이콘 왼쪽에 동일한 스타일의 책 아이콘 배치
+   - 상단 인물 아바타 칩(전체 / 페르소나 / 캐릭터 / 등장인물)으로 전체 섹션 필터링
+   - 진행 중인 일(원형 체크 완료) / 인물 정보 / 지난 이야기(방금 떠올린 기억 필터) / 기억 관리
+   - 하단 고정 "틀렸거나 빠진 게 있으면 알려 주세요" 빠른 수정 바 */
+(function () {
+  const NS = (window.__ujooMemModules = window.__ujooMemModules || {});
+
+  const STYLE_ID = "ujoo-mem-style";
+  const BTN_ID = "ujoo-mem-btn";
+  const OVERLAY_ID = "ujoo-mem-overlay";
+
+  let mainView = "memory";       // memory | manage
+  let focusPerson = "__all__";   // "__all__" | name
+  let onlyRecalled = false;
+  let expandThreads = false;
+  let expandFacts = false;
+  let expandScenes = false;
+  let showResolved = false;
+  let showCacheTip = false;
+  let manageSection = "menu";    // menu | import | settings | add-thread | add-fact | add-scene
+  let editingItem = null;        // { type: 'thread'|'fact'|'scene', id }
+  let pendingImport = null;
+  let importBusy = false;
+  let foldBusy = false;
+  let correctBusy = false;
+  let statusMessage = "";
+  let sceneFilter = "";
+  let rafId = null;
+  let lastChatId = null;
+  let lastMenuBtn = null;
+
+  function getActiveCtx() {
+    const c = (typeof db !== "undefined" && Array.isArray(db.characters) && typeof selectedChar !== "undefined" && selectedChar)
+      ? db.characters.find((x) => x.id === selectedChar) || null
+      : null;
+    const ch = c && Array.isArray(c.chats) && typeof activeChat !== "undefined" && activeChat
+      ? c.chats.find((x) => x.id === activeChat) || null
+      : null;
+    const persona = (typeof window.__ujooActivePersonaV52 === "function" && c && ch)
+      ? window.__ujooActivePersonaV52(c, ch)
+      : (typeof db !== "undefined" && Array.isArray(db.personas) && c?.personaId
+        ? db.personas.find((p) => p.id === c.personaId) || db.personas[0] || null
+        : null);
+    return { c, ch, persona };
+  }
+
+  function isChatViewOpen() {
+    const hasOpenModal = Array.from(document.querySelectorAll(".modalfoot")).some(
+      (el) => el.offsetParent !== null
+    );
+    return Boolean(document.getElementById("composer")) && document.body.classList.contains("chat-mode") && !hasOpenModal;
+  }
+
+  function showNotice(msg, isError = false) {
+    statusMessage = msg || "";
+    if (isError && typeof window.ujooAlert === "function") {
+      window.ujooAlert(msg, { title: "우주서재", danger: true });
+    } else if (typeof toast === "function" && msg) {
+      toast(msg);
+    }
+  }
+
+  function confirmAction(msg, onYes, danger = false) {
+    if (typeof window.ujooConfirm === "function") {
+      window.ujooConfirm(msg, onYes, { title: "우주서재", yes: danger ? "삭제" : "확인", danger });
+    }
+  }
+
+  function injectStyles() {
+    if (document.getElementById(STYLE_ID)) return;
+    const st = document.createElement("style");
+    st.id = STYLE_ID;
+    st.textContent = `
+      /* 상단 헤더 아이콘 버튼 (카톡창 왼쪽, ≡와 동일 규격) */
+      #${BTN_ID} {
+        position: fixed !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        z-index: 100 !important;
+        cursor: pointer !important;
+        box-sizing: border-box !important;
+        transition: none !important;
+      }
+      #${BTN_ID}.has-mem::after {
+        content: "";
+        position: absolute;
+        top: 6px;
+        right: 6px;
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: #b794ff;
+      }
+
+      /* 모달 오버레이 */
+      #${OVERLAY_ID} {
+        position: fixed;
+        inset: 0;
+        z-index: 2147483640;
+        background: rgba(6, 6, 10, 0.72);
+        backdrop-filter: blur(6px);
+        display: none;
+        align-items: flex-end;
+        justify-content: center;
+        box-sizing: border-box;
+      }
+      #${OVERLAY_ID}.show { display: flex; }
+      @media (min-width: 640px) {
+        #${OVERLAY_ID} { align-items: center; padding: 18px; }
+        #ujoo-mem-sheet { border-radius: 22px !important; max-height: 88vh !important; }
+      }
+
+      #ujoo-mem-sheet {
+        width: 100%;
+        max-width: 540px;
+        height: 90vh;
+        max-height: 90vh;
+        background: #141418;
+        color: #f0eff4;
+        border: 1px solid #2b2b34;
+        border-bottom: none;
+        border-radius: 22px 22px 0 0;
+        box-shadow: 0 -10px 44px rgba(0, 0, 0, 0.65);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", sans-serif;
+        word-break: keep-all;
+      }
+
+      /* 상단 탭바 */
+      .um-topbar {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 12px 16px 0;
+        border-bottom: 1px solid #24242c;
+        flex-shrink: 0;
+      }
+      .um-top-tabs {
+        display: flex;
+        gap: 28px;
+      }
+      .um-top-tab {
+        position: relative;
+        border: none;
+        background: transparent;
+        color: #8b8b98;
+        font-size: 14.5px;
+        font-weight: 600;
+        padding: 6px 4px 12px;
+        cursor: pointer;
+      }
+      .um-top-tab.active {
+        color: #ffffff;
+      }
+      .um-top-tab.active::after {
+        content: "";
+        position: absolute;
+        left: -6px;
+        right: -6px;
+        bottom: -1px;
+        height: 2px;
+        border-radius: 2px;
+        background: #ffffff;
+      }
+      .um-close-x {
+        position: absolute;
+        top: 8px;
+        right: 12px;
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        border: 1px solid #2e2e38;
+        background: #1f1f27;
+        color: #d6d6e0;
+        font-size: 15px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+      }
+
+      /* 인물 아바타 칩 행 */
+      .um-people-bar {
+        display: flex;
+        align-items: flex-start;
+        gap: 12px;
+        padding: 14px 16px 10px;
+        overflow-x: auto;
+        scrollbar-width: none;
+        flex-shrink: 0;
+      }
+      .um-people-bar::-webkit-scrollbar { display: none; }
+      .um-person {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 5px;
+        background: transparent;
+        border: none;
+        padding: 0;
+        cursor: pointer;
+        flex-shrink: 0;
+        width: 52px;
+      }
+      .um-avatar {
+        width: 46px;
+        height: 46px;
+        border-radius: 50%;
+        background: #26262e;
+        color: #ecebf2;
+        border: 2px solid transparent;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 16px;
+        font-weight: 600;
+        overflow: hidden;
+        box-sizing: border-box;
+        transition: border-color 0.15s ease;
+      }
+      .um-avatar img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+      }
+      .um-person.active .um-avatar {
+        border-color: #ffffff;
+      }
+      .um-person-name {
+        font-size: 11px;
+        color: #9696a4;
+        max-width: 54px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .um-person.active .um-person-name {
+        color: #ffffff;
+        font-weight: 600;
+      }
+      .um-help-btn {
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        border: 1px solid #3c3c48;
+        background: transparent;
+        color: #8c8c9a;
+        font-size: 12px;
+        margin-top: 12px;
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+
+      /* 본문 스크롤 */
+      .um-scroll {
+        flex: 1;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding: 6px 16px 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+      .um-person-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        padding: 2px 2px 0;
+      }
+      .um-person-head-title {
+        font-size: 20px;
+        font-weight: 700;
+        color: #fff;
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+      }
+      .um-person-role {
+        font-size: 12px;
+        color: #8d8d9b;
+        font-weight: 500;
+      }
+
+      /* 섹션 헤더 */
+      .um-sec {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+      }
+      .um-sec-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 0 2px;
+      }
+      .um-sec-title {
+        font-size: 15px;
+        font-weight: 700;
+        color: #f4f4f8;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .um-sec-count {
+        font-size: 12.5px;
+        font-weight: 500;
+        color: #8d8d9b;
+      }
+      .um-sec-hint {
+        font-size: 11.5px;
+        color: #8a8a98;
+      }
+      .um-pill-btn {
+        border: 1px solid #353540;
+        background: #23232b;
+        color: #d7d7e2;
+        border-radius: 999px;
+        padding: 5px 11px;
+        font-size: 11.5px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .um-pill-btn.active {
+        background: #3b2c59;
+        border-color: #8f6ad4;
+        color: #f1eaff;
+      }
+
+      /* 그룹 카드 (유니챗 스타일) */
+      .um-group {
+        background: #1f1f25;
+        border: 1px solid #2b2b34;
+        border-radius: 16px;
+        overflow: hidden;
+      }
+      .um-thread-row {
+        display: flex;
+        align-items: flex-start;
+        gap: 11px;
+        padding: 13px 14px;
+        border-bottom: 1px solid #2a2a33;
+      }
+      .um-thread-row:last-child { border-bottom: none; }
+      .um-thread-row.is-resolved { opacity: 0.52; }
+      .um-check-btn {
+        width: 20px;
+        height: 20px;
+        margin-top: 2px;
+        border-radius: 50%;
+        border: 1.8px solid #6b6b7a;
+        background: transparent;
+        color: #fff;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        cursor: pointer;
+        padding: 0;
+      }
+      .um-check-btn.done {
+        background: #7d5cd1;
+        border-color: #9e81ea;
+      }
+      .um-check-btn.secret {
+        border: none;
+        color: #a8a8b8;
+      }
+      .um-thread-body {
+        flex: 1;
+        min-width: 0;
+        cursor: pointer;
+      }
+      .um-thread-text {
+        font-size: 13.5px;
+        line-height: 1.48;
+        color: #ecebf2;
+      }
+      .um-thread-meta {
+        margin-top: 4px;
+        font-size: 11.5px;
+        color: #8c8c9c;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .um-expand-row {
+        width: 100%;
+        border: none;
+        border-top: 1px solid #2a2a33;
+        background: transparent;
+        color: #d6d6e0;
+        font-size: 12.5px;
+        font-weight: 600;
+        padding: 12px 14px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        cursor: pointer;
+      }
+
+      /* 인물 정보 카드 */
+      .um-fact-item {
+        padding: 12px 14px;
+        border-bottom: 1px solid #2a2a33;
+        cursor: pointer;
+      }
+      .um-fact-item:last-child { border-bottom: none; }
+      .um-fact-text {
+        font-size: 13.5px;
+        line-height: 1.5;
+        color: #ecebf2;
+      }
+      .um-fact-who {
+        margin-top: 4px;
+        font-size: 11.5px;
+        color: #8c8c9c;
+      }
+
+      /* 지난 이야기 카드 */
+      .um-scene-card {
+        background: #1f1f25;
+        border: 1px solid #2b2b34;
+        border-radius: 16px;
+        padding: 13px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        cursor: pointer;
+      }
+      .um-scene-range {
+        font-size: 11.5px;
+        color: #8a8a98;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+      }
+      .um-scene-title {
+        font-size: 13.8px;
+        font-weight: 700;
+        color: #f6f6fb;
+        line-height: 1.4;
+      }
+      .um-scene-time {
+        color: #9696a6;
+        font-weight: 500;
+        margin-right: 5px;
+      }
+      .um-scene-text {
+        font-size: 13px;
+        line-height: 1.55;
+        color: #d4d4df;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .um-scene-events {
+        margin: 0;
+        padding-left: 16px;
+        font-size: 12.2px;
+        line-height: 1.5;
+        color: #b2b2c2;
+      }
+      .um-recalled-badge {
+        font-size: 10.5px;
+        font-weight: 700;
+        color: #d7c4ff;
+        background: #352853;
+        padding: 2px 7px;
+        border-radius: 999px;
+      }
+
+      /* 기억 관리 메뉴 행 */
+      .um-manage-link {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        width: 100%;
+        background: transparent;
+        border: none;
+        border-top: 1px solid #24242c;
+        color: #dcdce6;
+        font-size: 14px;
+        font-weight: 600;
+        padding: 14px 4px 6px;
+        cursor: pointer;
+      }
+
+      /* 하단 빠른 수정 바 */
+      .um-fix-bar {
+        padding: 10px 14px calc(12px + env(safe-area-inset-bottom, 0px));
+        border-top: 1px solid #24242c;
+        background: #141418;
+        flex-shrink: 0;
+      }
+      .um-fix-label {
+        font-size: 11.5px;
+        color: #8f8f9e;
+        margin: 0 0 7px 4px;
+      }
+      .um-fix-capsule {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        background: #202028;
+        border: 1px solid #30303b;
+        border-radius: 999px;
+        padding: 5px 6px 5px 14px;
+      }
+      .um-fix-input {
+        flex: 1;
+        min-width: 0;
+        border: none;
+        background: transparent;
+        color: #f3f3f8;
+        font: inherit;
+        font-size: 13px;
+        outline: none;
+      }
+      .um-fix-input::placeholder { color: #787886; }
+      .um-fix-send {
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        border: none;
+        background: #3d3d4a;
+        color: #f2f2f7;
+        font-size: 15px;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+      .um-fix-send.ready {
+        background: #7c56cf;
+        color: #fff;
+      }
+      .um-fix-send:disabled {
+        opacity: 0.5;
+        cursor: wait;
+      }
+
+      /* 편집 / 관리 공통 */
+      .um-editor {
+        background: #1e1e26;
+        border: 1px solid #353545;
+        border-radius: 14px;
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+      }
+      .um-field { display: flex; flex-direction: column; gap: 4px; }
+      .um-field label { font-size: 11.8px; color: #b5b5c5; font-weight: 600; }
+      .um-field input,
+      .um-field textarea,
+      .um-field select {
+        width: 100%;
+        box-sizing: border-box;
+        background: #131319;
+        color: #f0eff6;
+        border: 1px solid #323240;
+        border-radius: 10px;
+        padding: 9px 11px;
+        font: inherit;
+        font-size: 13px;
+      }
+      .um-field textarea { min-height: 82px; resize: vertical; line-height: 1.5; }
+      .um-grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .um-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+      .um-btn {
+        border: 1px solid #383846;
+        background: #25252f;
+        color: #e6e6f0;
+        border-radius: 10px;
+        padding: 7px 12px;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .um-btn.primary { background: #6e46c7; border-color: #8f69e0; color: #fff; }
+      .um-btn.danger { background: #3b1e28; border-color: #8f3c55; color: #ffc1cf; }
+      .um-btn:disabled { opacity: 0.55; cursor: wait; }
+      .um-empty {
+        text-align: center;
+        padding: 20px 12px;
+        color: #8e8e9d;
+        font-size: 12.8px;
+        line-height: 1.55;
+        background: #1a1a21;
+        border: 1px dashed #2e2e39;
+        border-radius: 14px;
+      }
+      .um-alert {
+        padding: 11px 12px;
+        border-radius: 12px;
+        background: #3a1f28;
+        border: 1px solid #863c51;
+        color: #ffd0da;
+        font-size: 12.5px;
+        line-height: 1.5;
+      }
+      .um-info {
+        padding: 10px 12px;
+        border-radius: 12px;
+        background: #221d33;
+        border: 1px solid #483b70;
+        color: #dfd4ff;
+        font-size: 12.2px;
+        line-height: 1.5;
+      }
+      .um-menu-card {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        width: 100%;
+        text-align: left;
+        background: #1f1f25;
+        border: 1px solid #2b2b34;
+        border-radius: 14px;
+        padding: 14px;
+        color: #f0eff6;
+        cursor: pointer;
+        gap: 10px;
+      }
+      .um-menu-card b { display: block; font-size: 13.8px; margin-bottom: 3px; }
+      .um-menu-card span { font-size: 11.8px; color: #9696a5; }
+      .um-preview {
+        background: #121218;
+        border: 1px solid #2a2a36;
+        border-radius: 10px;
+        padding: 10px;
+        font-size: 11.8px;
+        line-height: 1.55;
+        color: #cfcfde;
+        white-space: pre-wrap;
+        max-height: 160px;
+        overflow-y: auto;
+      }
+      .um-muted { font-size: 11.8px; color: #9696a5; line-height: 1.5; }
+      @media (max-width: 480px) { .um-grid2 { grid-template-columns: 1fr; } }
+    `;
+    document.head.appendChild(st);
+  }
+
+  // ---------------------------------------------------------
+  // 상단 헤더 버튼 위치 추적 (카톡창 아이콘 바로 왼쪽)
+  // ---------------------------------------------------------
+  function findMenuBtn() {
+    const found = Array.from(document.querySelectorAll(".chathead button, .chat-topless button, button")).find((b) => {
+      if ([BTN_ID, "ujoo-talk-btn", "ujoo-ghost-toggle-btn", "ujoo-ghost-cfg-btn"].includes(b.id)) return false;
+      const t = (b.textContent || "").trim();
+      const label = b.getAttribute("aria-label") || "";
+      const r = b.getBoundingClientRect();
+      return (t === "≡" || label.includes("메뉴")) && r.width > 0 && r.height > 0 && r.right >= window.innerWidth * 0.6;
+    });
+    if (found) { lastMenuBtn = found; return found; }
+    if (lastMenuBtn && document.contains(lastMenuBtn)) {
+      const r = lastMenuBtn.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) return lastMenuBtn;
+    }
+    return null;
+  }
+
+  function applyHeaderBtnStyle(btn, menuBtn) {
+    const mr = menuBtn.getBoundingClientRect();
+    const cs = window.getComputedStyle(menuBtn);
+    const gap = 8;
+
+    // 이미 떠 있는 우측 버튼들 중 가장 왼쪽에 있는 버튼 기준으로 왼쪽에 붙임 (카톡창 아이콘 왼쪽)
+    const anchors = ["ujoo-talk-btn", "ujoo-ghost-toggle-btn", "ujoo-ghost-cfg-btn"]
+      .map((id) => document.getElementById(id))
+      .filter((el) => {
+        if (!el || el.style.display === "none") return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      });
+    let anchorLeft = mr.left;
+    for (const el of anchors) {
+      const r = el.getBoundingClientRect();
+      if (r.left < anchorLeft) anchorLeft = r.left;
+    }
+
+    btn.style.setProperty("width", `${mr.width}px`, "important");
+    btn.style.setProperty("height", `${mr.height}px`, "important");
+    btn.style.setProperty("top", `${mr.top}px`, "important");
+    btn.style.setProperty("left", `${Math.max(8, anchorLeft - mr.width - gap)}px`, "important");
+    btn.style.setProperty("right", "auto", "important");
+    btn.style.setProperty("background", cs.backgroundColor, "important");
+    btn.style.setProperty("border", `${cs.borderTopWidth} ${cs.borderTopStyle} ${cs.borderTopColor}`, "important");
+    btn.style.setProperty("border-radius", cs.borderTopLeftRadius, "important");
+    btn.style.setProperty("color", cs.color, "important");
+    btn.style.setProperty("box-shadow", cs.boxShadow, "important");
+  }
+
+  function ensureHeaderButton() {
+    if (!isChatViewOpen()) {
+      document.getElementById(BTN_ID)?.remove();
+      return;
+    }
+    let btn = document.getElementById(BTN_ID);
+    if (!btn) {
+      btn = document.createElement("button");
+      btn.id = BTN_ID;
+      btn.type = "button";
+      btn.title = "우주서재 (장기기억)";
+      btn.setAttribute("aria-label", "우주서재 열기");
+      btn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>`;
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openModal();
+      });
+      document.body.appendChild(btn);
+    } else if (btn.parentElement !== document.body) {
+      document.body.appendChild(btn);
+    }
+
+    const menuBtn = findMenuBtn();
+    if (menuBtn) {
+      applyHeaderBtnStyle(btn, menuBtn);
+    } else {
+      btn.style.setProperty("width", "38px", "important");
+      btn.style.setProperty("height", "38px", "important");
+      btn.style.setProperty("top", "10px", "important");
+      btn.style.setProperty("left", "auto", "important");
+      btn.style.setProperty("right", "106px", "important");
+    }
+
+    const { ch } = getActiveCtx();
+    const cached = ch ? NS.db.getCached(ch.id) : null;
+    btn.classList.toggle("has-mem", Boolean(cached?.ledger?.settings?.enabled !== false && ((cached?.scenes?.length || 0) + (cached?.ledger?.threads?.length || 0) + (cached?.ledger?.facts?.length || 0)) > 0));
+  }
+
+  // ---------------------------------------------------------
+  // 인물 목록 추출 (전체 / 페르소나 / 캐릭터 / 등장인물)
+  // ---------------------------------------------------------
+  function buildPeopleList(c, persona, entry) {
+    const out = [];
+    const seen = new Set();
+    const add = (name, role, img) => {
+      const n = String(name || "").trim();
+      if (!n || seen.has(n)) return;
+      seen.add(n);
+      out.push({ name: n, role, img: img || "" });
+    };
+    if (persona?.name) add(persona.name, "페르소나", persona.image || persona.avatar || "");
+    if (c?.name) add(c.name, "캐릭터", c.image || "");
+
+    const counts = new Map();
+    const bump = (raw) => {
+      const n = String(raw || "").trim();
+      if (!n || n.length > 10 || seen.has(n)) return;
+      counts.set(n, (counts.get(n) || 0) + 1);
+    };
+    for (const f of (entry?.ledger?.facts || [])) if (f.who) bump(f.who);
+    const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8);
+    for (const [n] of ranked) add(n, "등장인물", "");
+    return out;
+  }
+
+  function matchesPerson(text, person) {
+    if (!person || person === "__all__") return true;
+    return String(text || "").includes(person);
+  }
+
+  function filterByPerson(entry, person) {
+    const threads = (entry.ledger.threads || []).filter((t) =>
+      (showResolved || t.status !== "resolved") && matchesPerson(`${t.title} ${t.detail}`, person)
+    );
+    const facts = (entry.ledger.facts || []).filter((f) =>
+      matchesPerson(`${f.who} ${f.text}`, person)
+    );
+    const scenes = (entry.scenes || []).filter((s) =>
+      matchesPerson(`${s.title} ${s.place} ${s.summary} ${(s.events || []).join(" ")} ${(s.keywords || []).join(" ")}`, person)
+    );
+    return { threads, facts, scenes };
+  }
+
+  function getRecalledSet(entry, ch) {
+    const lastUser = (ch?.messages || []).slice().reverse().find((m) => m && m.role === "user")?.text || "";
+    const picks = NS.recall.fastRecall(entry.scenes || [], entry.ledger, ch?.messages || [], lastUser, entry.ledger.settings);
+    return new Set(picks.map((x) => x.scene.scene_id));
+  }
+
+  // ---------------------------------------------------------
+  // 인라인 편집기
+  // ---------------------------------------------------------
+  function renderThreadEditor(t) {
+    const e = NS.core.escapeHtml;
+    const cur = t || { kind: "pending", title: "", detail: "", status: "open" };
+    return `
+      <div class="um-editor">
+        <div class="um-grid2">
+          <div class="um-field">
+            <label>분류</label>
+            <select id="umEdThreadKind">
+              ${NS.config.KIND_LIST.map((k) => `<option value="${k}" ${cur.kind === k ? "selected" : ""}>${NS.config.KIND_LABELS[k]}</option>`).join("")}
+            </select>
+          </div>
+          <div class="um-field">
+            <label>상태</label>
+            <select id="umEdThreadStatus">
+              <option value="open" ${cur.status !== "resolved" ? "selected" : ""}>진행 중</option>
+              <option value="resolved" ${cur.status === "resolved" ? "selected" : ""}>끝남(해결됨)</option>
+            </select>
+          </div>
+        </div>
+        <div class="um-field">
+          <label>내용 (제목)</label>
+          <input id="umEdThreadTitle" value="${e(cur.title || "")}" placeholder="예: 오후 2시 대본 리딩에서 옆 지키기">
+        </div>
+        <div class="um-field">
+          <label>시간/조건·세부 내용</label>
+          <textarea id="umEdThreadDetail" style="min-height:60px" placeholder="선택사항">${e(cur.detail || "")}</textarea>
+        </div>
+        <div class="um-row">
+          <div>${t?.id ? `<button type="button" class="um-btn danger" data-act="del-thread" data-id="${e(t.id)}">삭제</button>` : ""}</div>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="um-btn" data-act="cancel-edit">취소</button>
+            <button type="button" class="um-btn primary" data-act="save-thread" data-id="${e(t?.id || "")}">저장</button>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function renderFactEditor(f) {
+    const e = NS.core.escapeHtml;
+    const defaultWho = focusPerson !== "__all__" ? focusPerson : "";
+    const cur = f || { who: defaultWho, text: "" };
+    return `
+      <div class="um-editor">
+        <div class="um-field">
+          <label>관련 인물 (선택)</label>
+          <input id="umEdFactWho" value="${e(cur.who || "")}" placeholder="예: 이도하">
+        </div>
+        <div class="um-field">
+          <label>인물 정보 / 핵심 사실</label>
+          <textarea id="umEdFactText" style="min-height:66px" placeholder="예: 한정우는 매운 걸 못 먹는다">${e(cur.text || "")}</textarea>
+        </div>
+        <div class="um-row">
+          <div>${f?.id ? `<button type="button" class="um-btn danger" data-act="del-fact" data-id="${e(f.id)}">삭제</button>` : ""}</div>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="um-btn" data-act="cancel-edit">취소</button>
+            <button type="button" class="um-btn primary" data-act="save-fact" data-id="${e(f?.id || "")}">저장</button>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function renderSceneEditor(s) {
+    const e = NS.core.escapeHtml;
+    const cur = s || { title: "", time_label: "", place: "", summary: "", events: [], keywords: [] };
+    return `
+      <div class="um-editor">
+        <div class="um-field">
+          <label>장면 제목</label>
+          <input id="umEdSceneTitle" value="${e(cur.title || "")}" placeholder="예: 비 오는 밤 옥상 화해">
+        </div>
+        <div class="um-grid2">
+          <div class="um-field">
+            <label>날짜/시간</label>
+            <input id="umEdSceneTime" value="${e(cur.time_label || "")}" placeholder="예: 2025년 6월 18일 11:42">
+          </div>
+          <div class="um-field">
+            <label>장소</label>
+            <input id="umEdScenePlace" value="${e(cur.place || "")}" placeholder="예: 제작사 본사 7층">
+          </div>
+        </div>
+        <div class="um-field">
+          <label>요약</label>
+          <textarea id="umEdSceneSummary" placeholder="장면의 핵심 사건">${e(cur.summary || "")}</textarea>
+        </div>
+        <div class="um-field">
+          <label>세부 사건 (한 줄에 하나)</label>
+          <textarea id="umEdSceneEvents" style="min-height:66px">${e((cur.events || []).join("\n"))}</textarea>
+        </div>
+        <div class="um-field">
+          <label>검색 키워드 (쉼표로 구분)</label>
+          <input id="umEdSceneKeywords" value="${e((cur.keywords || []).join(", "))}" placeholder="예: 옥상, 반지, 화해">
+        </div>
+        <div class="um-row">
+          <div>${s?.scene_id ? `<button type="button" class="um-btn danger" data-act="del-scene" data-id="${e(s.scene_id)}">삭제</button>` : ""}</div>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="um-btn" data-act="cancel-edit">취소</button>
+            <button type="button" class="um-btn primary" data-act="save-scene" data-id="${e(s?.scene_id || "")}">저장</button>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  // ---------------------------------------------------------
+  // 뷰 렌더링: 기억(유니챗 스타일) / 관리
+  // ---------------------------------------------------------
+  function renderMemoryView(c, ch, persona, entry) {
+    const e = NS.core.escapeHtml;
+    const people = buildPeopleList(c, persona, entry);
+    if (focusPerson !== "__all__" && !people.some((p) => p.name === focusPerson)) {
+      focusPerson = "__all__";
+    }
+    const currentPersonObj = people.find((p) => p.name === focusPerson) || null;
+    const recalledSet = getRecalledSet(entry, ch);
+    const { threads, facts, scenes } = filterByPerson(entry, focusPerson);
+
+    const visibleScenes = onlyRecalled ? scenes.filter((s) => recalledSet.has(s.scene_id)) : scenes;
+    const shownThreads = expandThreads ? threads : threads.slice(0, 3);
+    const shownFacts = expandFacts ? facts : facts.slice(0, 4);
+    const shownScenes = expandScenes ? visibleScenes.slice().reverse() : visibleScenes.slice().reverse().slice(0, 5);
+    const recalledInView = scenes.filter((s) => recalledSet.has(s.scene_id)).length;
+
+    const peopleHtml = `
+      <div class="um-people-bar">
+        <button type="button" class="um-person ${focusPerson === "__all__" ? "active" : ""}" data-person="__all__">
+          <span class="um-avatar"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
+          <span class="um-person-name">전체</span>
+        </button>
+        ${people.map((p) => `
+          <button type="button" class="um-person ${focusPerson === p.name ? "active" : ""}" data-person="${e(p.name)}">
+            <span class="um-avatar">${p.img ? `<img src="${e(p.img)}" alt="${e(p.name)}">` : e(p.name.charAt(0))}</span>
+            <span class="um-person-name">${e(p.name)}</span>
+          </button>`).join("")}
+        <button type="button" class="um-help-btn" data-act="toggle-tip" title="캐시·기억 방식 안내">?</button>
+      </div>`;
+
+    const tipHtml = showCacheTip
+      ? `<div class="um-info">
+          <b>진행 중인 일 · 인물 정보</b>는 <b>대화 기록 앞쪽</b>에 고정되어 프롬프트 캐시를 유지합니다.<br>
+          <b>지난 이야기</b>는 이번 턴과 키워드가 맞을 때만 <b>대화 기록 뒤쪽</b>에 떠올라 캐시가 깨지지 않습니다.<br>
+          아무 카드나 누르면 직접 수정·삭제할 수 있어요.
+        </div>`
+      : "";
+
+    const personHeadHtml = currentPersonObj
+      ? `<div class="um-person-head">
+          <div class="um-person-head-title">${e(currentPersonObj.name)} <span class="um-person-role">${e(currentPersonObj.role)}</span></div>
+          <button type="button" class="um-pill-btn" data-act="quick-add-fact">＋ 정보 추가</button>
+        </div>`
+      : "";
+
+    // 1) 진행 중인 일
+    const threadsHtml = shownThreads.map((t) => {
+      if (editingItem?.type === "thread" && editingItem.id === t.id) return renderThreadEditor(t);
+      const isRes = t.status === "resolved";
+      const isSecret = t.kind === "secret" && !isRes;
+      return `
+        <div class="um-thread-row ${isRes ? "is-resolved" : ""}">
+          <button type="button" class="um-check-btn ${isRes ? "done" : (isSecret ? "secret" : "")}" data-act="toggle-thread" data-id="${e(t.id)}" title="${isRes ? "다시 열기" : "끝남 처리"}">
+            ${isRes ? "✓" : (isSecret ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>` : "")}
+          </button>
+          <div class="um-thread-body" data-act="edit-thread" data-id="${e(t.id)}">
+            <div class="um-thread-text">${e(t.title || t.detail)}</div>
+            ${t.title && t.detail ? `<div class="um-thread-meta">◷ ${e(t.detail)}</div>` : (t.kind !== "pending" ? `<div class="um-thread-meta">${e(NS.config.KIND_LABELS[t.kind] || t.kind)}</div>` : "")}
+          </div>
+        </div>`;
+    }).join("");
+
+    // 2) 인물 정보
+    const factsHtml = shownFacts.map((f) => {
+      if (editingItem?.type === "fact" && editingItem.id === f.id) return renderFactEditor(f);
+      return `
+        <div class="um-fact-item" data-act="edit-fact" data-id="${e(f.id)}">
+          <div class="um-fact-text">${e(f.text)}</div>
+          ${f.who ? `<div class="um-fact-who">${e(f.who)}</div>` : ""}
+        </div>`;
+    }).join("");
+
+    // 3) 지난 이야기
+    const scenesHtml = shownScenes.map((s) => {
+      if (editingItem?.type === "scene" && editingItem.id === s.scene_id) return renderSceneEditor(s);
+      const isRecalled = recalledSet.has(s.scene_id);
+      const turnLabel = s.start_index != null && s.end_index != null
+        ? `${s.start_index}–${s.end_index}번 메시지`
+        : (s.source === "import" ? "요약 가져옴" : (s.source === "manual" ? "직접 작성" : "지난 기록"));
+      return `
+        <div class="um-scene-card" data-act="edit-scene" data-id="${e(s.scene_id)}">
+          <div class="um-scene-range">
+            <span>${e(turnLabel)}${s.place ? ` · ${e(s.place)}` : ""}</span>
+            ${isRecalled ? `<span class="um-recalled-badge">떠오름</span>` : ""}
+          </div>
+          <div class="um-scene-title">${s.time_label ? `<span class="um-scene-time">${e(s.time_label)}</span>` : ""}${e(s.title)}</div>
+          ${s.summary ? `<div class="um-scene-text">${e(s.summary)}</div>` : ""}
+          ${Array.isArray(s.events) && s.events.length ? `<ul class="um-scene-events">${s.events.slice(0, 4).map((ev) => `<li>${e(ev)}</li>`).join("")}</ul>` : ""}
+        </div>`;
+    }).join("");
+
+    const scenesHeading = currentPersonObj ? `${currentPersonObj.name}의 지난 이야기` : "지난 이야기";
+    const placeholder = currentPersonObj
+      ? `예) ${currentPersonObj.name}은(는) 매운 걸 못 먹어`
+      : "예) 차유건은 소파가 아니라 ○○이야";
+
+    return `
+      ${peopleHtml}
+      <div class="um-scroll">
+        ${tipHtml}
+        ${personHeadHtml}
+
+        <section class="um-sec">
+          <div class="um-sec-head">
+            <span class="um-sec-title">진행 중인 일</span>
+            <span class="um-sec-hint">끝나면 체크해 주세요</span>
+          </div>
+          ${shownThreads.length
+            ? `<div class="um-group">
+                ${threadsHtml}
+                ${threads.length > 3 ? `<button type="button" class="um-expand-row" data-act="expand-threads"><span>${expandThreads ? "접기" : `${threads.length - 3}개 더 보기`}</span><span>${expandThreads ? "⌃" : "⌄"}</span></button>` : ""}
+              </div>`
+            : `<div class="um-empty">아직 진행 중인 일이 없어요. 아래 입력창이나 [관리]에서 추가해 보세요.</div>`}
+        </section>
+
+        <section class="um-sec">
+          <div class="um-sec-head">
+            <span class="um-sec-title">인물 정보</span>
+          </div>
+          ${shownFacts.length
+            ? `<div class="um-group">
+                ${factsHtml}
+                ${facts.length > 4 ? `<button type="button" class="um-expand-row" data-act="expand-facts"><span>${expandFacts ? "접기" : `${facts.length - 4}개 더 보기`}</span><span>${expandFacts ? "⌃" : "⌄"}</span></button>` : ""}
+              </div>`
+            : `<div class="um-empty">저장된 인물 정보가 없어요.</div>`}
+        </section>
+
+        <section class="um-sec">
+          <div class="um-sec-head">
+            <span class="um-sec-title">${e(scenesHeading)} <span class="um-sec-count">${visibleScenes.length}</span></span>
+            <button type="button" class="um-pill-btn ${onlyRecalled ? "active" : ""}" data-act="toggle-recalled">방금 떠올린 기억 ${recalledInView}</button>
+          </div>
+          ${shownScenes.length
+            ? `${scenesHtml}
+               ${visibleScenes.length > 5 ? `<div class="um-group"><button type="button" class="um-expand-row" style="border-top:none" data-act="expand-scenes"><span>${expandScenes ? "접기" : `${visibleScenes.length - 5}개 더 보기`}</span><span>${expandScenes ? "⌃" : "⌄"}</span></button></div>` : ""}`
+            : `<div class="um-empty">${onlyRecalled ? "현재 대화와 맞물려 떠오른 과거 기억이 없어요." : "저장된 지난 이야기가 없어요. [관리 → 기존 요약에서 가져오기]로 바로 채울 수 있어요."}</div>`}
+        </section>
+
+        <button type="button" class="um-manage-link" data-act="open-manage">
+          <span>기억 관리</span><span>›</span>
+        </button>
+      </div>
+
+      <div class="um-fix-bar">
+        <div class="um-fix-label">틀렸거나 빠진 게 있으면 알려 주세요</div>
+        <div class="um-fix-capsule">
+          <input type="text" id="umQuickFixInput" class="um-fix-input" placeholder="${e(placeholder)}" ${correctBusy ? "disabled" : ""} autocomplete="off">
+          <button type="button" id="umQuickFixBtn" class="um-fix-send ready" data-act="quick-fix" ${correctBusy ? "disabled" : ""} title="적용">${correctBusy ? "…" : "↑"}</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderManageView(c, ch, entry) {
+    const e = NS.core.escapeHtml;
+    const s = entry.ledger.settings;
+    const backBtn = `<button type="button" class="um-btn" data-act="manage-back" style="align-self:flex-start">‹ 기억 관리 목록</button>`;
+
+    if (manageSection === "add-thread") {
+      return `<div class="um-scroll">${backBtn}<div class="um-sec-title">진행 중인 일 추가</div>${renderThreadEditor(null)}</div>`;
+    }
+    if (manageSection === "add-fact") {
+      return `<div class="um-scroll">${backBtn}<div class="um-sec-title">인물 정보 추가</div>${renderFactEditor(null)}</div>`;
+    }
+    if (manageSection === "add-scene") {
+      return `<div class="um-scroll">${backBtn}<div class="um-sec-title">지난 이야기(장면 카드) 추가</div>${renderSceneEditor(null)}</div>`;
+    }
+
+    if (manageSection === "import") {
+      const sumEntry = ch?.id && c?.summaryByChat?.[ch.id];
+      const existingSum = String(sumEntry?.body ?? c?.summary ?? c?.summaryConfig?.body ?? "");
+      const conn = NS.config.resolveConnection(s, c);
+
+      if (pendingImport) {
+        return `<div class="um-scroll">
+          ${backBtn}
+          <div class="um-info">분류 완료! <b>장면 ${pendingImport.scenes.length}</b> · <b>진행 중인 일 ${pendingImport.threads.length}</b> · <b>인물 정보 ${pendingImport.facts.length}</b></div>
+          ${pendingImport.scenes.map((sc) => `<div class="um-scene-card"><div class="um-scene-title">${e(sc.title)}</div><div class="um-scene-text">${e(sc.summary)}</div></div>`).join("")}
+          ${pendingImport.threads.map((t) => `<div class="um-scene-card"><div class="um-scene-title">${e(NS.config.KIND_LABELS[t.kind] || t.kind)} · ${e(t.title)}</div><div class="um-scene-text">${e(t.detail)}</div></div>`).join("")}
+          <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:#d6d6e2;cursor:pointer">
+            <input type="checkbox" id="umMarkFolded" checked>
+            현재 창(${s.windowTurns}턴) 이전 대화는 이미 반영된 것으로 표시
+          </label>
+          <div class="um-row">
+            <button type="button" class="um-btn" data-act="import-cancel">취소</button>
+            <button type="button" class="um-btn primary" data-act="import-commit" ${importBusy ? "disabled" : ""}>${importBusy ? "저장 중…" : "우주서재에 저장"}</button>
+          </div>
+        </div>`;
+      }
+      return `<div class="um-scroll">
+        ${backBtn}
+        <div class="um-muted">기존 요약/타임라인을 붙여넣으면 AI가 <b>지나간 이야기</b>와 <b>진행 중인 일 / 인물 정보</b>로 자동 분류합니다.</div>
+        <div class="um-muted">사용 모델: ${conn ? `${e(conn.name || conn.model)}${conn.key ? "" : " (⚠ Key 없음)"}` : "미선택 (설정에서 선택)"}</div>
+        ${existingSum.trim() ? `<div class="um-row"><span class="um-muted">기존 요약 ${existingSum.length.toLocaleString()}자 감지됨</span><button type="button" class="um-btn" data-act="fill-existing-summary">기존 요약 불러오기</button></div>` : ""}
+        <div class="um-field">
+          <textarea id="umImportText" style="min-height:220px" placeholder="여기에 기존 요약본이나 타임라인을 붙여넣으세요..."></textarea>
+        </div>
+        <div class="um-row">
+          <span class="um-muted">${statusMessage ? e(statusMessage) : ""}</span>
+          <button type="button" class="um-btn primary" data-act="import-analyze" ${importBusy ? "disabled" : ""}>${importBusy ? "AI 분류 중…" : "AI로 분류하기"}</button>
+        </div>
+      </div>`;
+    }
+
+    if (manageSection === "settings") {
+      const conns = NS.config.getSelectableConnections();
+      const stablePreview = NS.core.renderStableMemory(entry.ledger) || "(현재 고정 기억 없음)";
+      const lastUser = (ch?.messages || []).slice().reverse().find((m) => m && m.role === "user")?.text || "";
+      const recalled = NS.recall.fastRecall(entry.scenes, entry.ledger, ch?.messages || [], lastUser, s);
+      const recallPreview = recalled.length ? NS.core.renderRecalledMemory(recalled.map((x) => x.scene)) : "(현재 떠오른 기억 없음)";
+      return `<div class="um-scroll">
+        ${backBtn}
+        <label class="um-menu-card" style="cursor:pointer">
+          <div><b>이 방에서 우주서재 사용</b><span>끄면 프롬프트 주입·자동 정리 중지</span></div>
+          <input type="checkbox" id="umCfgEnabled" ${s.enabled !== false ? "checked" : ""} style="width:18px;height:18px">
+        </label>
+        <div class="um-grid2">
+          <div class="um-field"><label>최근 대화 창 크기 (턴)</label><input id="umCfgWindow" type="number" min="5" max="200" value="${s.windowTurns}"></div>
+          <div class="um-field"><label>자동 정리 주기 (창 밖 N턴)</label><input id="umCfgThreshold" type="number" min="2" max="50" value="${s.foldThresholdTurns}"></div>
+        </div>
+        <div class="um-grid2">
+          <div class="um-field">
+            <label>기억 정리/수정 모델 (Flash 권장)</label>
+            <select id="umCfgModel">
+              <option value="" ${!s.modelId ? "selected" : ""}>자동 선택 (요약 모델 / Flash)</option>
+              ${conns.map((x) => `<option value="${e(x.id)}" ${s.modelId === x.id ? "selected" : ""}>${e(x.name || x.model)} · ${e(x.model)}${x.key ? "" : " (Key 필요)"}</option>`).join("")}
+            </select>
+          </div>
+          <div class="um-field"><label>최대 회상 장면 수</label><input id="umCfgMaxRecall" type="number" min="1" max="6" value="${s.maxRecallScenes}"></div>
+        </div>
+        <div class="um-row">
+          <span class="um-muted">마지막 정리: ${s.lastFoldedIndex >= 0 ? `#${s.lastFoldedIndex}까지` : "없음"}</span>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="um-btn" data-act="manual-fold" ${foldBusy ? "disabled" : ""}>${foldBusy ? "정리 중…" : "밀린 대화 정리"}</button>
+            <button type="button" class="um-btn primary" data-act="save-settings">저장</button>
+          </div>
+        </div>
+        <div class="um-sec-title" style="font-size:13px">고정 기억 미리보기 (history 앞 / 캐시 유지)</div>
+        <div class="um-preview">${e(stablePreview)}</div>
+        <div class="um-sec-title" style="font-size:13px">동적 회상 미리보기 (history 뒤 / 캐시 보존)</div>
+        <div class="um-preview">${e(recallPreview)}</div>
+      </div>`;
+    }
+
+    // 관리 메인 메뉴
+    return `<div class="um-scroll">
+      <button type="button" class="um-menu-card" data-go="import">
+        <div><b>기존 요약에서 가져오기</b><span>기존 타임라인을 붙여넣어 장면·장부로 자동 분류</span></div><span>›</span>
+      </button>
+      <button type="button" class="um-menu-card" data-go="settings">
+        <div><b>자동 정리 및 모델 설정</b><span>창 크기(${s.windowTurns}턴) · 주기(${s.foldThresholdTurns}턴) · 캐시 미리보기</span></div><span>›</span>
+      </button>
+      <div class="um-sec-head" style="margin-top:6px"><span class="um-sec-title" style="font-size:13.5px">직접 추가 / 보기 옵션</span></div>
+      <div class="um-grid2">
+        <button type="button" class="um-btn" data-go="add-thread">＋ 진행 중인 일 추가</button>
+        <button type="button" class="um-btn" data-go="add-fact">＋ 인물 정보 추가</button>
+      </div>
+      <div class="um-grid2">
+        <button type="button" class="um-btn" data-go="add-scene">＋ 지난 이야기 추가</button>
+        <button type="button" class="um-btn" data-act="toggle-resolved">${showResolved ? "해결됨 숨기기" : "해결된 일 함께 보기"}</button>
+      </div>
+    </div>`;
+  }
+
+  function renderModal() {
+    const sheet = document.getElementById("ujoo-mem-sheet");
+    if (!sheet) return;
+    const e = NS.core.escapeHtml;
+    const { c, ch, persona } = getActiveCtx();
+
+    let body = "";
+    if (!c || !ch) {
+      body = `<div class="um-scroll"><div class="um-empty">대화방을 먼저 열어 주세요.</div></div>`;
+    } else {
+      const entry = NS.db.getCached(ch.id);
+      if (!entry || (!entry.loaded && !entry.error)) {
+        body = `<div class="um-scroll"><div class="um-empty">우주서재 기억을 불러오는 중…</div></div>`;
+      } else if (entry.error) {
+        body = `<div class="um-scroll"><div class="um-alert">${e(entry.error)}</div><button type="button" class="um-btn" data-act="retry-load">다시 시도</button></div>`;
+      } else {
+        body = mainView === "memory"
+          ? renderMemoryView(c, ch, persona, entry)
+          : renderManageView(c, ch, entry);
+      }
+    }
+
+    sheet.innerHTML = `
+      <div class="um-topbar">
+        <div class="um-top-tabs">
+          <button type="button" class="um-top-tab ${mainView === "memory" ? "active" : ""}" data-main="memory">기억</button>
+          <button type="button" class="um-top-tab ${mainView === "manage" ? "active" : ""}" data-main="manage">관리</button>
+        </div>
+        <button type="button" class="um-close-x" data-act="close" aria-label="닫기">✕</button>
+      </div>
+      ${body}
+    `;
+    bindEvents(c, ch);
+  }
+
+  function bindEvents(c, ch) {
+    const sheet = document.getElementById("ujoo-mem-sheet");
+    if (!sheet) return;
+    const entry = ch ? NS.db.getCached(ch.id) : null;
+
+    sheet.querySelectorAll("[data-main]").forEach((el) => {
+      el.addEventListener("click", () => {
+        mainView = el.dataset.main;
+        editingItem = null;
+        manageSection = "menu";
+        renderModal();
+      });
+    });
+
+    sheet.querySelectorAll("[data-person]").forEach((el) => {
+      el.addEventListener("click", () => {
+        focusPerson = el.dataset.person;
+        editingItem = null;
+        onlyRecalled = false;
+        expandThreads = false;
+        expandFacts = false;
+        expandScenes = false;
+        renderModal();
+      });
+    });
+
+    sheet.querySelectorAll("[data-go]").forEach((el) => {
+      el.addEventListener("click", () => {
+        manageSection = el.dataset.go;
+        statusMessage = "";
+        renderModal();
+      });
+    });
+
+    const fixInput = sheet.querySelector("#umQuickFixInput");
+    if (fixInput) {
+      fixInput.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" && !ev.isComposing) {
+          ev.preventDefault();
+          sheet.querySelector("#umQuickFixBtn")?.click();
+        }
+      });
+    }
+
+    sheet.querySelectorAll("[data-act]").forEach((el) => {
+      el.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        const act = el.dataset.act;
+        const id = el.dataset.id || "";
+        if (act === "close") return closeModal();
+        if (!ch || !entry) return;
+
+        try {
+          if (act === "retry-load") { await NS.db.ensureLoaded(ch.id, { force: true }); return renderModal(); }
+          if (act === "toggle-tip") { showCacheTip = !showCacheTip; return renderModal(); }
+          if (act === "toggle-recalled") { onlyRecalled = !onlyRecalled; return renderModal(); }
+          if (act === "expand-threads") { expandThreads = !expandThreads; return renderModal(); }
+          if (act === "expand-facts") { expandFacts = !expandFacts; return renderModal(); }
+          if (act === "expand-scenes") { expandScenes = !expandScenes; return renderModal(); }
+          if (act === "toggle-resolved") { showResolved = !showResolved; mainView = "memory"; return renderModal(); }
+          if (act === "open-manage") { mainView = "manage"; manageSection = "menu"; return renderModal(); }
+          if (act === "manage-back") { manageSection = "menu"; pendingImport = null; return renderModal(); }
+          if (act === "quick-add-fact") { mainView = "manage"; manageSection = "add-fact"; return renderModal(); }
+          if (act === "cancel-edit") { editingItem = null; if (mainView === "manage") manageSection = "menu"; return renderModal(); }
+
+          // 편집 열기
+          if (act === "edit-thread") { editingItem = { type: "thread", id }; return renderModal(); }
+          if (act === "edit-fact") { editingItem = { type: "fact", id }; return renderModal(); }
+          if (act === "edit-scene") { editingItem = { type: "scene", id }; return renderModal(); }
+
+          // 진행 중인 일 체크/해제
+          if (act === "toggle-thread") {
+            const next = entry.ledger.threads.map((x) =>
+              x.id === id ? { ...x, status: x.status === "resolved" ? "open" : "resolved", updatedAt: Date.now() } : x
+            );
+            await NS.db.saveLedger(ch.id, { ...entry.ledger, threads: next });
+            return renderModal();
+          }
+
+          // Thread 저장/삭제
+          if (act === "save-thread") {
+            const title = document.getElementById("umEdThreadTitle")?.value.trim() || "";
+            const detail = document.getElementById("umEdThreadDetail")?.value.trim() || "";
+            if (!title && !detail) return showNotice("내용을 입력해 주세요.", true);
+            const item = NS.core.normalizeThread({
+              id: id || NS.core.genId("th"),
+              kind: document.getElementById("umEdThreadKind")?.value || "pending",
+              status: document.getElementById("umEdThreadStatus")?.value || "open",
+              title,
+              detail
+            });
+            const next = [...entry.ledger.threads];
+            const idx = next.findIndex((x) => x.id === item.id);
+            if (idx >= 0) next[idx] = item; else next.unshift(item);
+            await NS.db.saveLedger(ch.id, { ...entry.ledger, threads: next });
+            editingItem = null;
+            mainView = "memory";
+            showNotice("저장했어요.");
+            return renderModal();
+          }
+          if (act === "del-thread") {
+            return confirmAction("이 항목을 삭제할까요?", async () => {
+              const next = entry.ledger.threads.filter((x) => x.id !== id);
+              await NS.db.saveLedger(ch.id, { ...entry.ledger, threads: next });
+              editingItem = null;
+              renderModal();
+            }, true);
+          }
+
+          // Fact 저장/삭제
+          if (act === "save-fact") {
+            const text = document.getElementById("umEdFactText")?.value.trim() || "";
+            if (!text) return showNotice("인물 정보를 입력해 주세요.", true);
+            const item = NS.core.normalizeFact({
+              id: id || NS.core.genId("ft"),
+              who: document.getElementById("umEdFactWho")?.value.trim() || "",
+              text
+            });
+            const next = [...entry.ledger.facts];
+            const idx = next.findIndex((x) => x.id === item.id);
+            if (idx >= 0) next[idx] = item; else next.push(item);
+            await NS.db.saveLedger(ch.id, { ...entry.ledger, facts: next });
+            editingItem = null;
+            mainView = "memory";
+            showNotice("저장했어요.");
+            return renderModal();
+          }
+          if (act === "del-fact") {
+            return confirmAction("이 인물 정보를 삭제할까요?", async () => {
+              const next = entry.ledger.facts.filter((x) => x.id !== id);
+              await NS.db.saveLedger(ch.id, { ...entry.ledger, facts: next });
+              editingItem = null;
+              renderModal();
+            }, true);
+          }
+
+          // Scene 저장/삭제
+          if (act === "save-scene") {
+            const title = document.getElementById("umEdSceneTitle")?.value.trim() || "";
+            const summary = document.getElementById("umEdSceneSummary")?.value.trim() || "";
+            if (!title && !summary) return showNotice("장면 제목이나 요약을 입력해 주세요.", true);
+            const prev = id ? entry.scenes.find((x) => x.scene_id === id) : null;
+            const events = String(document.getElementById("umEdSceneEvents")?.value || "")
+              .split(/\r?\n/).map((v) => v.trim()).filter(Boolean);
+            const keywords = String(document.getElementById("umEdSceneKeywords")?.value || "")
+              .split(/[,，]+/).map((v) => v.trim()).filter(Boolean);
+            const sc = NS.core.normalizeScene({
+              scene_id: id || NS.core.genId("sc"),
+              title: title || "제목 없는 장면",
+              time_label: document.getElementById("umEdSceneTime")?.value.trim() || "",
+              place: document.getElementById("umEdScenePlace")?.value.trim() || "",
+              summary,
+              events,
+              keywords,
+              start_index: prev?.start_index ?? null,
+              end_index: prev?.end_index ?? null,
+              source: prev?.source || "manual"
+            });
+            await NS.db.upsertScenes(ch.id, [sc]);
+            editingItem = null;
+            mainView = "memory";
+            showNotice("저장했어요.");
+            return renderModal();
+          }
+          if (act === "del-scene") {
+            return confirmAction("이 지난 이야기를 삭제할까요?", async () => {
+              await NS.db.deleteScene(ch.id, id);
+              editingItem = null;
+              renderModal();
+            }, true);
+          }
+
+          // 하단 빠른 수정 바 ("틀렸거나 빠진 게 있으면 알려 주세요")
+          if (act === "quick-fix") {
+            const val = document.getElementById("umQuickFixInput")?.value.trim() || "";
+            if (!val) return;
+            correctBusy = true;
+            renderModal();
+            try {
+              const res = await NS.correct.applyCorrection({
+                instruction: val,
+                chara: c,
+                chatId: ch.id,
+                focusPerson
+              });
+              showNotice(res.message);
+            } finally {
+              correctBusy = false;
+              renderModal();
+            }
+            return;
+          }
+
+          // 기존 요약 가져오기
+          if (act === "fill-existing-summary") {
+            const sumEntry = ch?.id && c?.summaryByChat?.[ch.id];
+            const text = String(sumEntry?.body ?? c?.summary ?? c?.summaryConfig?.body ?? "");
+            const ta = document.getElementById("umImportText");
+            if (ta) ta.value = text;
+            return;
+          }
+          if (act === "import-analyze") {
+            const text = document.getElementById("umImportText")?.value || "";
+            importBusy = true;
+            statusMessage = "AI가 요약 내용을 분류 중이에요…";
+            renderModal();
+            try {
+              pendingImport = await NS.importer.analyzeSummaryText({ text, chara: c, settings: entry.ledger.settings });
+              statusMessage = "";
+            } finally {
+              importBusy = false;
+              renderModal();
+            }
+            return;
+          }
+          if (act === "import-cancel") { pendingImport = null; return renderModal(); }
+          if (act === "import-commit") {
+            if (!pendingImport) return;
+            const markCurrentFolded = Boolean(document.getElementById("umMarkFolded")?.checked);
+            importBusy = true;
+            renderModal();
+            try {
+              const res = await NS.importer.commitImportedData(ch.id, pendingImport, { markCurrentFolded });
+              pendingImport = null;
+              mainView = "memory";
+              manageSection = "menu";
+              showNotice(`저장 완료! 장면 ${res.addedScenes} · 진행 ${res.addedThreads} · 정보 ${res.addedFacts}`);
+            } finally {
+              importBusy = false;
+              renderModal();
+            }
+            return;
+          }
+
+          // 설정 & 수동 정리
+          if (act === "save-settings") {
+            const nextSettings = NS.config.normalizeSettings({
+              ...entry.ledger.settings,
+              enabled: Boolean(document.getElementById("umCfgEnabled")?.checked),
+              windowTurns: Number(document.getElementById("umCfgWindow")?.value),
+              foldThresholdTurns: Number(document.getElementById("umCfgThreshold")?.value),
+              maxRecallScenes: Number(document.getElementById("umCfgMaxRecall")?.value),
+              modelId: document.getElementById("umCfgModel")?.value || ""
+            });
+            await NS.db.saveLedger(ch.id, { ...entry.ledger, settings: nextSettings });
+            showNotice("설정을 저장했어요.");
+            return renderModal();
+          }
+          if (act === "manual-fold") {
+            foldBusy = true;
+            renderModal();
+            try {
+              const res = await NS.fold.runFoldIfNeeded(c, ch, { manual: true });
+              if (res.ran) showNotice(`장면 ${res.scenesAdded}개 정리 완료 (남은 대기 ${res.remaining}개)`);
+              else if (res.reason === "within_window") showNotice(`아직 창 크기(${entry.ledger.settings.windowTurns}턴) 안쪽 대화만 있어요.`);
+              else if (res.reason === "nothing_pending") showNotice("창 밖 대화는 이미 모두 정리됐어요.");
+            } finally {
+              foldBusy = false;
+              renderModal();
+            }
+            return;
+          }
+        } catch (err) {
+          showNotice(err?.message || "작업 중 오류가 발생했어요.", true);
+        }
+      });
+    });
+  }
+
+  function ensureOverlay() {
+    let overlay = document.getElementById(OVERLAY_ID);
+    if (overlay) return overlay;
+    overlay = document.createElement("div");
+    overlay.id = OVERLAY_ID;
+    overlay.innerHTML = `<div id="ujoo-mem-sheet" role="dialog" aria-modal="true" aria-label="우주서재"></div>`;
+    overlay.addEventListener("click", (e) => { if (e.target === overlay) closeModal(); });
+    document.body.appendChild(overlay);
+    document.addEventListener("keydown", onKeyDown);
+    return overlay;
+  }
+
+  function onKeyDown(e) {
+    if (e.key === "Escape" && document.getElementById(OVERLAY_ID)?.classList.contains("show")) {
+      closeModal();
+    }
+  }
+
+  async function openModal() {
+    injectStyles();
+    const overlay = ensureOverlay();
+    overlay.classList.add("show");
+    statusMessage = "";
+    renderModal();
+    const { ch } = getActiveCtx();
+    if (ch?.id) {
+      await NS.db.ensureLoaded(ch.id);
+      if (overlay.classList.contains("show")) renderModal();
+    }
+  }
+
+  function closeModal() {
+    document.getElementById(OVERLAY_ID)?.classList.remove("show");
+    editingItem = null;
+  }
+
+  function tick() {
+    injectStyles();
+    ensureHeaderButton();
+    const { ch } = getActiveCtx();
+    const cid = ch?.id || null;
+    if (cid !== lastChatId) {
+      lastChatId = cid;
+      focusPerson = "__all__";
+      onlyRecalled = false;
+      if (cid) NS.db.ensureLoaded(cid);
+    }
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function mount() {
+    injectStyles();
+    ensureHeaderButton();
+    if (rafId == null) rafId = requestAnimationFrame(tick);
+  }
+
+  function unmount() {
+    if (rafId != null) { cancelAnimationFrame(rafId); rafId = null; }
+    document.removeEventListener("keydown", onKeyDown);
+    document.getElementById(BTN_ID)?.remove();
+    document.getElementById(OVERLAY_ID)?.remove();
+    document.getElementById(STYLE_ID)?.remove();
+  }
+
+  NS.ui = { mount, unmount, openModal, closeModal };
+})();
