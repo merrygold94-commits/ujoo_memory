@@ -44,48 +44,182 @@
 
 규칙:
 - 원문에 없는 내용을 지어내지 마.
+- JSON 문자열 값 안에서는 큰따옴표(")를 쓰지 말고 작은따옴표(')나 「」를 사용해.
 - 설명·인사말·마크다운 없이 JSON 객체 하나만 출력해.`;
 
-  async function analyzeSummaryText({ text, chara, settings }) {
+  const LAST_RAW_KEY = "ujoo_mem_last_raw_import";
+  const CHECKPOINT_KEY = "ujoo_mem_import_checkpoint";
+
+  function textHash(str) {
+    const s = String(str || "");
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return `${s.length}:${(h >>> 0).toString(36)}`;
+  }
+
+  function loadCheckpoint(rawText) {
+    try {
+      const saved = JSON.parse(localStorage.getItem(CHECKPOINT_KEY) || "null");
+      if (!saved || saved.key !== textHash(rawText)) return null;
+      return saved;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function saveCheckpoint(cp) {
+    try { localStorage.setItem(CHECKPOINT_KEY, JSON.stringify(cp)); } catch (_) {}
+  }
+
+  function clearCheckpoint() {
+    try { localStorage.removeItem(CHECKPOINT_KEY); } catch (_) {}
+  }
+
+  function getCheckpointInfo() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(CHECKPOINT_KEY) || "null");
+      if (!saved || !saved.totalChunks || !saved.doneCount) return null;
+      return saved;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function splitIntoChunks(text, maxChars = 9000) {
+    const clean = String(text || "").trim();
+    if (clean.length <= maxChars) return [clean];
+    const lines = clean.split(/\r?\n/);
+    const chunks = [];
+    let cur = "";
+    for (const line of lines) {
+      if (cur && cur.length + line.length + 1 > maxChars) {
+        chunks.push(cur.trim());
+        cur = line;
+      } else {
+        cur = cur ? `${cur}\n${line}` : line;
+      }
+    }
+    if (cur.trim()) chunks.push(cur.trim());
+    return chunks;
+  }
+
+  function parseImportRaw(raw) {
+    const parsed = NS.core.extractJsonObject(raw);
+    const { genId, normalizeScene, normalizeThread, normalizeFact } = NS.core;
+    const scenes = (Array.isArray(parsed?.scenes) ? parsed.scenes : [])
+      .filter((s) => s && (s.title || s.summary))
+      .map((s) => normalizeScene({ ...s, scene_id: genId("sc"), source: "import" }));
+    const threads = (Array.isArray(parsed?.threads) ? parsed.threads : [])
+      .filter((t) => t && (t.title || t.detail))
+      .map((t) => normalizeThread({ ...t, id: genId("th"), status: "open" }));
+    const facts = (Array.isArray(parsed?.facts) ? parsed.facts : [])
+      .filter((f) => f && (typeof f === "string" ? f.trim() : f.text))
+      .map((f) => normalizeFact(typeof f === "string" ? { text: f } : f));
+    return { scenes, threads, facts, salvaged: Boolean(parsed?.__salvaged) };
+  }
+
+  function getSavedRawImport() {
+    try { return localStorage.getItem(LAST_RAW_KEY) || ""; } catch (_) { return ""; }
+  }
+
+  function recoverLastImport() {
+    const saved = getSavedRawImport();
+    if (!saved) throw new Error("저장된 직전 AI 응답이 없습니다.");
+    return parseImportRaw(saved);
+  }
+
+  async function analyzeSummaryText({ text, chara, settings, onStatus }) {
     const raw = String(text || "").trim();
     if (!raw) throw new Error("가져올 요약 내용을 붙여넣어 주세요.");
     const conn = NS.config.resolveConnection(settings, chara);
     if (!conn || !conn.key) {
-      throw new Error("먼저 [설정] 탭에서 분석에 사용할 모델 연결(API Key 포함)을 선택해 주세요.");
+      throw new Error("먼저 [관리] 상단에서 분석에 사용할 모델 연결(API Key 포함)을 선택해 주세요.");
     }
 
-    const response = await window.__ujooChatFetch({
-      connection: conn,
-      messages: [
-        { role: "system", content: IMPORT_PROMPT },
-        {
-          role: "user",
-          content: `【캐릭터: ${chara?.name || "캐릭터"}】\n【기존 요약 / 타임라인】\n${raw}`
-        }
-      ],
-      parameters: {
-        max_tokens: 4096,
-        temperature: 0.2
-      }
-    });
+    const chunks = splitIntoChunks(raw, 9000);
+    const key = textHash(raw);
+    const existingCp = loadCheckpoint(raw);
 
-    const output = await NS.core.readSSEText(response);
-    const parsed = NS.core.extractJsonObject(output);
-    const { genId, normalizeScene, normalizeThread, normalizeFact } = NS.core;
+    let startIndex = 0;
+    const allScenes = [];
+    const allThreads = [];
+    const allFacts = [];
+    let anySalvaged = false;
 
-    const scenes = (Array.isArray(parsed?.scenes) ? parsed.scenes : [])
-      .filter((s) => s && (s.title || s.summary))
-      .map((s) => normalizeScene({ ...s, scene_id: genId("sc"), source: "import" }));
+    if (existingCp && existingCp.totalChunks === chunks.length && existingCp.doneCount > 0 && existingCp.doneCount < chunks.length) {
+      startIndex = existingCp.doneCount;
+      allScenes.push(...(existingCp.scenes || []));
+      allThreads.push(...(existingCp.threads || []));
+      allFacts.push(...(existingCp.facts || []));
+      anySalvaged = Boolean(existingCp.salvaged);
+    }
 
-    const threads = (Array.isArray(parsed?.threads) ? parsed.threads : [])
-      .filter((t) => t && (t.title || t.detail))
-      .map((t) => normalizeThread({ ...t, id: genId("th"), status: "open" }));
+    for (let i = startIndex; i < chunks.length; i++) {
+      onStatus?.(chunks.length > 1
+        ? `요약 분할 분석 중… (${i + 1}/${chunks.length})`
+        : "AI가 요약 내용을 분석 중이에요…");
 
-    const facts = (Array.isArray(parsed?.facts) ? parsed.facts : [])
-      .filter((f) => f && (typeof f === "string" ? f.trim() : f.text))
-      .map((f) => normalizeFact(typeof f === "string" ? { text: f } : f));
+      const partLabel = chunks.length > 1 ? ` (파트 ${i + 1}/${chunks.length})` : "";
+      const output = await NS.core.callJsonWithFallback({
+        connection: conn,
+        messages: [
+          { role: "system", content: IMPORT_PROMPT },
+          {
+            role: "user",
+            content: `【캐릭터: ${chara?.name || "캐릭터"}】\n【기존 요약 / 타임라인${partLabel}】\n${chunks[i]}`
+          }
+        ],
+        maxTokens: 16384,
+        temperature: 0.15,
+        retries: 1
+      });
 
-    return { scenes, threads, facts };
+      try { localStorage.setItem(LAST_RAW_KEY, output); } catch (_) {}
+
+      const res = parseImportRaw(output);
+      if (res.salvaged) anySalvaged = true;
+      allScenes.push(...res.scenes);
+      allThreads.push(...res.threads);
+      allFacts.push(...res.facts);
+
+      // 각 조각이 끝날 때마다 즉시 체크포인트 저장 (다음 조각 실패 시 처음부터 다시 돌리지 않음!)
+      saveCheckpoint({
+        key,
+        totalChunks: chunks.length,
+        doneCount: i + 1,
+        scenes: allScenes,
+        threads: allThreads,
+        facts: allFacts,
+        salvaged: anySalvaged,
+        updatedAt: Date.now()
+      });
+    }
+
+    // 전체 완료 → 체크포인트 비움
+    clearCheckpoint();
+
+    // 중복 장부·사실 정리
+    const dedupThreads = [];
+    const tSeen = new Set();
+    for (const t of allThreads) {
+      const k = t.title.toLowerCase().trim();
+      if (k && tSeen.has(k)) continue;
+      if (k) tSeen.add(k);
+      dedupThreads.push(t);
+    }
+    const dedupFacts = [];
+    const fSeen = new Set();
+    for (const f of allFacts) {
+      const k = f.text.toLowerCase().trim();
+      if (!k || fSeen.has(k)) continue;
+      fSeen.add(k);
+      dedupFacts.push(f);
+    }
+
+    return { scenes: allScenes, threads: dedupThreads, facts: dedupFacts, salvaged: anySalvaged, chunks: chunks.length };
   }
 
   async function commitImportedData(chatId, analyzed, { markCurrentFolded = false } = {}) {
@@ -144,5 +278,5 @@
     return { addedScenes: scenes.length, addedThreads, addedFacts };
   }
 
-  NS.importer = { analyzeSummaryText, commitImportedData };
+  NS.importer = { analyzeSummaryText, commitImportedData, getSavedRawImport, recoverLastImport, getCheckpointInfo, clearCheckpoint };
 })();

@@ -1252,7 +1252,7 @@
       if (pendingImport) {
         return `<div class="um-scroll is-tab-top">
           ${backBtn}
-          <div class="um-info">분류 완료! <b>장면 ${pendingImport.scenes.length}</b> · <b>진행 중인 일 ${pendingImport.threads.length}</b> · <b>인물 정보 ${pendingImport.facts.length}</b></div>
+          <div class="um-info">분류 완료! <b>장면 ${pendingImport.scenes.length}</b> · <b>진행 중인 일 ${pendingImport.threads.length}</b> · <b>인물 정보 ${pendingImport.facts.length}</b>${pendingImport.salvaged ? `<br><span style="color:#ffd88a">※ 응답 일부가 잘렸거나 JSON 문법 오류가 있어, 완성된 항목만 안전하게 복구했습니다.</span>` : ""}</div>
           ${pendingImport.scenes.map((sc) => `<div class="um-scene-card"><div class="um-scene-title">${e(sc.title)}</div><div class="um-scene-text">${e(sc.summary)}</div></div>`).join("")}
           ${pendingImport.threads.map((t) => `<div class="um-scene-card"><div class="um-scene-title">${e(NS.config.KIND_LABELS[t.kind] || t.kind)} · ${e(t.title)}</div><div class="um-scene-text">${e(t.detail)}</div></div>`).join("")}
           <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:#d6d6e2;cursor:pointer">
@@ -1265,9 +1265,11 @@
           </div>
         </div>`;
       }
+      const cp = NS.importer.getCheckpointInfo?.();
       return `<div class="um-scroll is-tab-top">
         ${backBtn}
-        <div class="um-muted">기존 요약/타임라인을 붙여넣으면 AI가 <b>지나간 이야기</b>와 <b>진행 중인 일 / 인물 정보</b>로 자동 분류합니다.</div>
+        <div class="um-muted">기존 요약/타임라인을 붙여넣으면 AI가 <b>지나간 이야기</b>와 <b>진행 중인 일 / 인물 정보</b>로 자동 분류합니다. (긴 요약은 약 9,000자씩 나눠 자동 저장하며 진행합니다.)</div>
+        ${cp && cp.doneCount < cp.totalChunks ? `<div class="um-info">이전 분할 작업이 저장돼 있어요: <b>${cp.doneCount}/${cp.totalChunks}</b> 완료 (같은 텍스트로 다시 누르면 <b>${cp.doneCount + 1}번째부터 이어서</b> 진행됩니다.)</div>` : ""}
         <div class="um-field">
           <label>분류에 사용할 모델</label>
           <select id="umQuickModelSelect">${renderModelSelectOptions(s)}</select>
@@ -1278,7 +1280,10 @@
         </div>
         <div class="um-row">
           <span class="um-muted">${statusMessage ? e(statusMessage) : ""}</span>
-          <button type="button" class="um-btn primary" data-act="import-analyze" ${importBusy ? "disabled" : ""}>${importBusy ? "AI 분류 중…" : "AI로 분류하기"}</button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            ${NS.importer.getSavedRawImport?.() ? `<button type="button" class="um-btn" data-act="import-recover">직전 응답 복구(무료)</button>` : ""}
+            <button type="button" class="um-btn primary" data-act="import-analyze" ${importBusy ? "disabled" : ""}>${importBusy ? "AI 분류 중…" : (cp && cp.doneCount < cp.totalChunks ? "이어서 분류하기" : "AI로 분류하기")}</button>
+          </div>
         </div>
       </div>`;
     }
@@ -1735,13 +1740,24 @@
             if (ta) ta.value = text;
             return;
           }
+          if (act === "import-recover") {
+            pendingImport = NS.importer.recoverLastImport();
+            statusMessage = "";
+            showNotice("직전 응답을 추가 과금 없이 복구했어요!");
+            return renderModal();
+          }
           if (act === "import-analyze") {
             const text = document.getElementById("umImportText")?.value || "";
             importBusy = true;
             statusMessage = "AI가 요약 내용을 분류 중이에요…";
             renderModal();
             try {
-              pendingImport = await NS.importer.analyzeSummaryText({ text, chara: c, settings: entry.ledger.settings });
+              pendingImport = await NS.importer.analyzeSummaryText({
+                text,
+                chara: c,
+                settings: entry.ledger.settings,
+                onStatus: (m) => { statusMessage = m; renderModal(); }
+              });
               statusMessage = "";
             } finally {
               importBusy = false;

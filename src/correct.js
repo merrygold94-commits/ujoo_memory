@@ -67,7 +67,7 @@
       ? `현재 보고 있는 인물 필터: ${focusPerson}\n`
       : "";
 
-    const response = await window.__ujooChatFetch({
+    const out = await NS.core.callJsonWithFallback({
       connection: conn,
       messages: [
         { role: "system", content: CORRECT_PROMPT },
@@ -76,13 +76,9 @@
           content: `${focusLine}【사용자 수정 지시】\n${rawText}\n\n【현재 진행 중인 일 (threads)】\n${JSON.stringify(threadsJson)}\n\n【현재 인물 정보 (facts)】\n${JSON.stringify(factsJson)}\n\n【관련/최근 지난 이야기 (scenes)】\n${JSON.stringify(scenesJson)}`
         }
       ],
-      parameters: {
-        max_tokens: 2500,
-        temperature: 0.1
-      }
+      maxTokens: 4000,
+      temperature: 0.1
     });
-
-    const out = await NS.core.readSSEText(response);
     const patch = NS.core.extractJsonObject(out);
     const { genId, normalizeFact, normalizeThread, normalizeScene } = NS.core;
 

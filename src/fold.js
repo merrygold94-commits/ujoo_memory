@@ -182,7 +182,7 @@ OOC나 메타 대화((OOC: ...), [OOC: ...])는 무시해.
 
       options.onStatus?.(`창 밖 대화 ${slice.length}개 정리 중…`);
 
-      const response = await window.__ujooChatFetch({
+      const raw = await NS.core.callJsonWithFallback({
         connection: conn,
         messages: [
           { role: "system", content: FOLD_PROMPT },
@@ -191,13 +191,9 @@ OOC나 메타 대화((OOC: ...), [OOC: ...])는 무시해.
             content: `【현재 미해결 장부】\n${openSummary}\n\n【정리할 과거 대화 (${slice.length}개 메시지)】\n${transcript}`
           }
         ],
-        parameters: {
-          max_tokens: 2500,
-          temperature: 0.2
-        }
+        maxTokens: 6000,
+        temperature: 0.15
       });
-
-      const raw = await NS.core.readSSEText(response);
       const parsed = NS.core.extractJsonObject(raw);
       const { newScenes, threads, facts } = applyFoldResult(entry.ledger, parsed, startIdx, endIdx, charName);
 
