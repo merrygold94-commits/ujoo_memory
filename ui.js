@@ -829,12 +829,13 @@
     }
 
     // window.__ujooHeaderOrder에 등록된 확장 버튼들을 토글 ON 순서대로 왼쪽으로 쌓음
-    const order = Array.isArray(window.__ujooHeaderOrder) ? window.__ujooHeaderOrder : [BTN_ID];
-    const alive = order.filter((id) => {
+    const rawOrder = Array.isArray(window.__ujooHeaderOrder) ? window.__ujooHeaderOrder : [];
+    const order = [];
+    for (const id of [...rawOrder, BTN_ID, "ujoo-comm-btn"]) {
       const el = document.getElementById(id);
-      return Boolean(el && el.style.display !== "none");
-    });
-    const slot = Math.max(0, alive.indexOf(BTN_ID));
+      if (el && el.style.display !== "none" && !order.includes(id)) order.push(id);
+    }
+    const slot = Math.max(0, order.indexOf(BTN_ID));
     const leftPx = Math.max(8, baseLeft - (mr.width + gap) * (slot + 1));
 
     btn.style.setProperty("width", `${mr.width}px`, "important");
