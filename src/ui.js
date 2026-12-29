@@ -787,9 +787,19 @@
   // ---------------------------------------------------------
   // 상단 헤더 버튼 위치 추적 (카톡창 아이콘 바로 왼쪽)
   // ---------------------------------------------------------
+  function registerHeaderSlot() {
+    const order = (window.__ujooHeaderOrder = Array.isArray(window.__ujooHeaderOrder) ? window.__ujooHeaderOrder : []);
+    if (!order.includes(BTN_ID)) order.push(BTN_ID);
+  }
+
+  function unregisterHeaderSlot() {
+    if (!Array.isArray(window.__ujooHeaderOrder)) return;
+    window.__ujooHeaderOrder = window.__ujooHeaderOrder.filter((id) => id !== BTN_ID);
+  }
+
   function findMenuBtn() {
     const found = Array.from(document.querySelectorAll(".chathead button, .chat-topless button, button")).find((b) => {
-      if ([BTN_ID, "ujoo-talk-btn", "ujoo-ghost-toggle-btn", "ujoo-ghost-cfg-btn"].includes(b.id)) return false;
+      if ([BTN_ID, "ujoo-comm-btn", "ujoo-talk-btn", "ujoo-ghost-toggle-btn", "ujoo-ghost-cfg-btn"].includes(b.id)) return false;
       const t = (b.textContent || "").trim();
       const label = b.getAttribute("aria-label") || "";
       const r = b.getBoundingClientRect();
@@ -808,24 +818,30 @@
     const cs = window.getComputedStyle(menuBtn);
     const gap = 8;
 
-    // 이미 떠 있는 우측 버튼들 중 가장 왼쪽에 있는 버튼 기준으로 왼쪽에 붙임 (카톡창 아이콘 왼쪽)
-    const anchors = ["ujoo-talk-btn", "ujoo-ghost-toggle-btn", "ujoo-ghost-cfg-btn"]
-      .map((id) => document.getElementById(id))
-      .filter((el) => {
-        if (!el || el.style.display === "none") return false;
-        const r = el.getBoundingClientRect();
-        return r.width > 0 && r.height > 0;
-      });
-    let anchorLeft = mr.left;
-    for (const el of anchors) {
+    // 고정 기본 버튼(유령, 유령설정, 카톡) 중 가장 왼쪽 좌표 기준
+    const fixedIds = ["ujoo-ghost-toggle-btn", "ujoo-ghost-cfg-btn", "ujoo-talk-btn"];
+    let baseLeft = mr.left;
+    for (const id of fixedIds) {
+      const el = document.getElementById(id);
+      if (!el || el.style.display === "none") continue;
       const r = el.getBoundingClientRect();
-      if (r.left < anchorLeft) anchorLeft = r.left;
+      if (r.width > 0 && r.height > 0 && r.left < baseLeft) baseLeft = r.left;
     }
+
+    // window.__ujooHeaderOrder에 등록된 확장 버튼들을 토글 ON 순서대로 왼쪽으로 쌓음
+    const rawOrder = Array.isArray(window.__ujooHeaderOrder) ? window.__ujooHeaderOrder : [];
+    const order = [];
+    for (const id of [...rawOrder, BTN_ID, "ujoo-comm-btn"]) {
+      const el = document.getElementById(id);
+      if (el && el.style.display !== "none" && !order.includes(id)) order.push(id);
+    }
+    const slot = Math.max(0, order.indexOf(BTN_ID));
+    const leftPx = Math.max(8, baseLeft - (mr.width + gap) * (slot + 1));
 
     btn.style.setProperty("width", `${mr.width}px`, "important");
     btn.style.setProperty("height", `${mr.height}px`, "important");
     btn.style.setProperty("top", `${mr.top}px`, "important");
-    btn.style.setProperty("left", `${Math.max(8, anchorLeft - mr.width - gap)}px`, "important");
+    btn.style.setProperty("left", `${leftPx}px`, "important");
     btn.style.setProperty("right", "auto", "important");
     btn.style.setProperty("background", cs.backgroundColor, "important");
     btn.style.setProperty("border", `${cs.borderTopWidth} ${cs.borderTopStyle} ${cs.borderTopColor}`, "important");
@@ -839,6 +855,7 @@
       document.getElementById(BTN_ID)?.remove();
       return;
     }
+    registerHeaderSlot();
     let btn = document.getElementById(BTN_ID);
     if (!btn) {
       btn = document.createElement("button");
@@ -1871,12 +1888,14 @@
 
   function mount() {
     injectStyles();
+    registerHeaderSlot();
     ensureHeaderButton();
     if (rafId == null) rafId = requestAnimationFrame(tick);
   }
 
   function unmount() {
     if (rafId != null) { cancelAnimationFrame(rafId); rafId = null; }
+    unregisterHeaderSlot();
     document.removeEventListener("keydown", onKeyDown);
     document.getElementById(BTN_ID)?.remove();
     document.getElementById(OVERLAY_ID)?.remove();
