@@ -12,14 +12,17 @@
   "add_facts": [{ "who": "인물명(선택)", "text": "새로 추가할 사실" }],
   "update_facts": [{ "id": "기존 fact id", "who": "수정할 인물명", "text": "수정된 사실 문장" }],
   "delete_fact_ids": ["삭제할 fact id"],
-  "add_threads": [{ "kind": "promise|emotion|secret|pending|state", "title": "제목", "detail": "내용" }],
-  "update_threads": [{ "id": "기존 thread id", "kind": "...", "title": "...", "detail": "...", "status": "open|resolved" }],
+  "add_threads": [{ "kind": "promise|emotion|secret|pending|state", "title": "제목", "detail": "내용", "deadline": "기한/조건(선택)", "unaware": ["모르는 인물(선택)"] }],
+  "update_threads": [{ "id": "기존 thread id", "kind": "...", "title": "...", "detail": "...", "deadline": "...", "unaware": ["..."], "status": "open|resolved" }],
   "resolve_thread_ids": ["끝났다고 한 thread id"],
   "delete_thread_ids": ["삭제할 thread id"],
   "update_scenes": [{ "scene_id": "기존 scene_id", "title": "...", "time_label": "...", "place": "...", "summary": "...", "events": ["..."], "keywords": ["..."] }],
   "add_scenes": [{ "title": "빠진 지난 사건 제목", "time_label": "", "place": "", "summary": "요약", "events": [], "keywords": [] }],
   "message": "수정된 내용을 한 줄로 친절하게 요약 (예: '이도하 인물 정보 1건을 수정했어요.')"
 }
+
+문체(토큰 절약):
+- 새로 쓰거나 고치는 기억 문구(text/title/detail/summary/events)는 불필요한 조사·어미(~했다/~이다)·수식어를 생략하고 명사·핵심어·기호(·, →)로 간결하게 작성해.
 
 규칙:
 - 꼭 필요한 항목만 채우고, 나머지는 빈 배열([])로 둬.
@@ -40,7 +43,7 @@
     }
 
     const threadsJson = (entry.ledger.threads || []).slice(0, 60).map((t) => ({
-      id: t.id, kind: t.kind, status: t.status, title: t.title, detail: t.detail
+      id: t.id, kind: t.kind, status: t.status, title: t.title, detail: t.detail, deadline: t.deadline || "", unaware: t.unaware || []
     }));
     const factsJson = (entry.ledger.facts || []).slice(0, 80).map((f) => ({
       id: f.id, who: f.who, text: f.text

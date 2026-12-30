@@ -15,31 +15,39 @@ OOC나 메타 대화((OOC: ...), [OOC: ...])는 무시해.
       "title": "짧은 장면 제목 (25자 이내)",
       "time_label": "작중 날짜/시간 (모르면 빈 문자열)",
       "place": "장소 (모르면 빈 문자열)",
-      "summary": "장면 핵심 요약 (2~4문장, 관계 변화·사건 인과·결정적 대사 위주)",
-      "events": ["중요 사건 1", "중요 사건 2"],
+      "summary": "압축 요약 (1~3줄, 인과·관계변화 중심, 조사·어미 생략)",
+      "events": ["핵심사건1", "핵심사건2"],
       "keywords": ["검색에 걸릴 핵심 인물/물건/장소/사건 키워드 3~8개"]
     }
   ],
   "new_threads": [
     {
       "kind": "promise | emotion | secret | pending | state",
-      "title": "짧은 제목",
-      "detail": "아직 해결되지 않은 내용 요약"
+      "title": "짧은 핵심 제목 (조사 생략)",
+      "detail": "미해결 내용 초압축 (조사·어미 생략)",
+      "deadline": "기한/조건 (선택, 없으면 빈 문자열)",
+      "unaware": ["비밀·사실 모르는 인물명 (선택)"]
     }
   ],
   "resolved_thread_ids": ["이번 대화로 끝났거나 풀린 기존 장부 id"],
   "new_facts": [
     {
       "who": "관련 인물 (없으면 빈 문자열)",
-      "text": "앞으로도 계속 유효한 핵심 사실"
+      "text": "계속 유효한 핵심 사실 (조사·어미 생략)"
     }
   ]
 }
+
+문체(토큰 절약 필수):
+- 조사(은/는/이/가/을/를/에/에서)·어미(~했다/~함/~이다)·불필요 수식어 생략.
+- 명사·핵심 서술어 조합과 · / → 기호로 초압축 작성. (예: "차유건→이도하 반지 전달·화해", "리딩 후 귀가 약속")
+- 결정적 고백·약속·거짓말 원문만 짧은 따옴표로 유지 가능.
 
 규칙:
 - scenes는 장소·시간·화제가 바뀔 때 1~3개 정도로 자연스럽게 나눠.
 - 이미 지나가서 끝난 사건·대화는 scenes에만 넣고 new_threads에는 넣지 마.
 - new_threads는 앞으로도 기억해야 할 약속·감정·비밀·미해결 일·유지 상태만 엄선해.
+- secret/중요 사실 중 특정 인물이 모르는 정보면 unaware 배열에 해당 인물명 명시(메타 지식 방지).
 - 기존 장부 목록의 id 중 이번에 명확히 해결·종료된 것만 resolved_thread_ids에 넣어.
 - 설명, 인사말, 마크다운 없이 JSON 객체 하나만 출력해.`;
 
@@ -177,7 +185,13 @@ OOC나 메타 대화((OOC: ...), [OOC: ...])는 무시해.
 
       const openThreads = (entry.ledger.threads || []).filter((t) => t.status !== "resolved");
       const openSummary = openThreads.length
-        ? openThreads.map((t) => `- id:${t.id} (${NS.config.KIND_LABELS[t.kind] || t.kind}) ${t.title}${t.detail ? ` — ${t.detail}` : ""}`).join("\n")
+        ? openThreads.map((t) => {
+          const extras = [
+            t.deadline ? `기한:${t.deadline}` : "",
+            Array.isArray(t.unaware) && t.unaware.length ? `모름:${t.unaware.join(",")}` : ""
+          ].filter(Boolean).join("|");
+          return `- id:${t.id} (${NS.config.KIND_LABELS[t.kind] || t.kind}) ${t.title}${t.detail ? `·${t.detail}` : ""}${extras ? ` (${extras})` : ""}`;
+        }).join("\n")
         : "(없음)";
 
       options.onStatus?.(`창 밖 대화 ${slice.length}개 정리 중…`);

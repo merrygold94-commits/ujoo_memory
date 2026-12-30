@@ -16,6 +16,13 @@
       .replace(/'/g, "&#39;");
   }
 
+  function normalizeUnaware(raw) {
+    const arr = Array.isArray(raw)
+      ? raw
+      : (typeof raw === "string" ? raw.split(/[,，]+/) : []);
+    return [...new Set(arr.map((v) => String(v || "").trim().slice(0, 40)).filter(Boolean))].slice(0, 12);
+  }
+
   function normalizeThread(raw) {
     const kinds = NS.config.KIND_LIST;
     const t = raw && typeof raw === "object" ? raw : {};
@@ -24,6 +31,8 @@
       kind: kinds.includes(t.kind) ? t.kind : "pending",
       title: String(t.title || "").trim().slice(0, 140),
       detail: String(t.detail || "").trim().slice(0, 600),
+      deadline: String(t.deadline || "").trim().slice(0, 80),
+      unaware: normalizeUnaware(t.unaware),
       status: t.status === "resolved" ? "resolved" : "open",
       updatedAt: Number(t.updatedAt) || Date.now()
     };
@@ -75,28 +84,49 @@
     };
   }
 
-  /** 고정 기억 (history 앞 주입 → 장면 접기 전까지 변하지 않아 캐시 유지에 유리) */
+  const THREAD_GROUP_ORDER = ["pending", "secret", "state", "promise", "emotion"];
+  const COMPACT_KIND_LABELS = {
+    pending: "미해결",
+    secret: "비밀",
+    state: "상태",
+    promise: "약속",
+    emotion: "감정"
+  };
+
+  /** 고정 기억 (history 앞 주입 → 종류별 묶음 + 토큰 절약 압축 형식) */
   function renderStableMemory(ledger) {
     if (!ledger || ledger.settings?.enabled === false) return "";
-    const labels = NS.config.KIND_LABELS;
     const openThreads = (Array.isArray(ledger.threads) ? ledger.threads : []).filter((t) => t && t.status !== "resolved" && (t.title || t.detail));
     const facts = (Array.isArray(ledger.facts) ? ledger.facts : []).filter((f) => f && f.text);
     if (!openThreads.length && !facts.length) return "";
 
     const lines = [];
     if (openThreads.length) {
-      lines.push("[아직 끝나지 않은 일 / 유지 중인 상태]");
+      lines.push("[진행·상태]");
+      const byKind = new Map();
+      for (const k of THREAD_GROUP_ORDER) byKind.set(k, []);
       for (const t of openThreads) {
-        const tag = labels[t.kind] || "메모";
-        const body = [t.title, t.detail].filter(Boolean).join(" — ");
-        lines.push(`- (${tag}) ${body}`);
+        const k = byKind.has(t.kind) ? t.kind : "pending";
+        byKind.get(k).push(t);
+      }
+      for (const k of THREAD_GROUP_ORDER) {
+        const list = byKind.get(k);
+        if (!list.length) continue;
+        lines.push(`#${COMPACT_KIND_LABELS[k]}`);
+        for (const t of list) {
+          const core = [t.title, t.detail].filter(Boolean).join("·");
+          const tags = [];
+          if (t.deadline) tags.push(`기한:${t.deadline}`);
+          if (Array.isArray(t.unaware) && t.unaware.length) tags.push(`모름:${t.unaware.join(",")}`);
+          lines.push(`- ${core}${tags.length ? ` (${tags.join("|")})` : ""}`);
+        }
       }
     }
     if (facts.length) {
       if (lines.length) lines.push("");
-      lines.push("[기억해야 할 핵심 사실]");
+      lines.push("[핵심사실]");
       for (const f of facts) {
-        lines.push(`- ${f.who ? `[${f.who}] ` : ""}${f.text}`);
+        lines.push(`- ${f.who ? `${f.who}: ` : ""}${f.text}`);
       }
     }
     return lines.join("\n");
@@ -106,11 +136,11 @@
   function renderRecalledMemory(scenes) {
     const list = Array.isArray(scenes) ? scenes.filter(Boolean) : [];
     if (!list.length) return "";
-    const lines = ["[지금 대화와 관련해 떠오른 과거 장면]"];
+    const lines = ["[관련 과거장면]"];
     for (const s of list) {
-      const meta = [s.time_label, s.place].filter(Boolean).join(" · ");
-      lines.push(`\n• ${s.title}${meta ? ` (${meta})` : ""}`);
-      if (s.summary) lines.push(`  요약: ${s.summary}`);
+      const meta = [s.time_label, s.place].filter(Boolean).join("·");
+      lines.push(`• ${s.title}${meta ? ` (${meta})` : ""}`);
+      if (s.summary) lines.push(`  ${s.summary}`);
       if (Array.isArray(s.events) && s.events.length) {
         for (const ev of s.events.slice(0, 6)) {
           lines.push(`  - ${ev}`);
@@ -320,6 +350,7 @@
   NS.core = {
     genId,
     escapeHtml,
+    THREAD_GROUP_ORDER,
     normalizeThread,
     normalizeFact,
     normalizeScene,

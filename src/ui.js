@@ -377,6 +377,32 @@
       }
 
       /* 그룹 카드 (유니챗 스타일) */
+      .um-thread-groups {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .um-subsec-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 9px 14px;
+        background: #1a1a21;
+        border-bottom: 1px solid #2a2a33;
+      }
+      .um-subsec-title {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12.2px;
+        font-weight: 700;
+        color: #e4e3ee;
+      }
+      .um-subsec-count {
+        font-size: 11px;
+        font-weight: 600;
+        color: #8f8f9e;
+      }
       .um-group {
         background: #1f1f25;
         border: 1px solid #2b2b34;
@@ -431,7 +457,22 @@
         color: #8c8c9c;
         display: flex;
         align-items: center;
-        gap: 4px;
+        flex-wrap: wrap;
+        gap: 4px 8px;
+      }
+      .um-meta-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        font-size: 10.8px;
+        padding: 1px 6px;
+        border-radius: 6px;
+        background: #272731;
+        color: #b7b7c6;
+      }
+      .um-meta-chip.secret {
+        background: #33291d;
+        color: #f0cf8b;
       }
       .um-expand-row {
         width: 100%;
@@ -949,7 +990,7 @@
   // ---------------------------------------------------------
   function renderThreadEditor(t) {
     const e = NS.core.escapeHtml;
-    const cur = t || { kind: "pending", title: "", detail: "", status: "open" };
+    const cur = t || { kind: "pending", title: "", detail: "", deadline: "", unaware: [], status: "open" };
     return `
       <div class="um-editor">
         <div class="um-grid2">
@@ -969,11 +1010,21 @@
         </div>
         <div class="um-field">
           <label>내용 (제목)</label>
-          <input id="umEdThreadTitle" value="${e(cur.title || "")}" placeholder="예: 오후 2시 대본 리딩에서 옆 지키기">
+          <input id="umEdThreadTitle" value="${e(cur.title || "")}" placeholder="예: 오후 2시 대본 리딩 옆자리 지키기">
         </div>
         <div class="um-field">
-          <label>시간/조건·세부 내용</label>
-          <textarea id="umEdThreadDetail" style="min-height:60px" placeholder="선택사항">${e(cur.detail || "")}</textarea>
+          <label>세부 내용 (선택 · 압축 작성 권장)</label>
+          <textarea id="umEdThreadDetail" style="min-height:60px" placeholder="예: 리딩 종료 후 귀가 동행">${e(cur.detail || "")}</textarea>
+        </div>
+        <div class="um-grid2">
+          <div class="um-field">
+            <label>기한/조건 (선택)</label>
+            <input id="umEdThreadDeadline" value="${e(cur.deadline || "")}" placeholder="예: 오후 2시 리딩 전">
+          </div>
+          <div class="um-field">
+            <label>모르는 사람 (쉼표 구분, 선택)</label>
+            <input id="umEdThreadUnaware" value="${e((Array.isArray(cur.unaware) ? cur.unaware : []).join(", "))}" placeholder="예: 한정우, 박 대표">
+          </div>
         </div>
         <div class="um-row">
           <div>${t?.id ? `<button type="button" class="um-btn danger" data-act="del-thread" data-id="${e(t.id)}">삭제</button>` : ""}</div>
@@ -1064,7 +1115,6 @@
     const { threads, facts, scenes } = filterByPerson(entry, focusPerson);
 
     const visibleScenes = onlyRecalled ? scenes.filter((s) => recalledSet.has(s.scene_id)) : scenes;
-    const shownThreads = expandThreads ? threads : threads.slice(0, 3);
     const shownFacts = expandFacts ? facts : facts.slice(0, 4);
     const shownScenes = expandScenes ? visibleScenes.slice().reverse() : visibleScenes.slice().reverse().slice(0, 5);
     const recalledInView = scenes.filter((s) => recalledSet.has(s.scene_id)).length;
@@ -1101,21 +1151,50 @@
         </div>`
       : "";
 
-    // 1) 진행 중인 일
-    const threadsHtml = shownThreads.map((t) => {
+    // 1) 진행 중인 일 (종류별 묶음 표시: 미해결 일 / 비밀·단서 / 현재 상태 / 약속 / 감정)
+    const groupOrder = NS.core.THREAD_GROUP_ORDER || ["pending", "secret", "state", "promise", "emotion"];
+    const groupedThreads = new Map();
+    for (const k of groupOrder) groupedThreads.set(k, []);
+    for (const t of threads) {
+      const k = groupedThreads.has(t.kind) ? t.kind : "pending";
+      groupedThreads.get(k).push(t);
+    }
+    const nonEmptyGroups = groupOrder
+      .map((k) => ({ kind: k, label: NS.config.KIND_LABELS[k] || k, items: groupedThreads.get(k) }))
+      .filter((g) => g.items.length > 0);
+    const perGroupCap = nonEmptyGroups.length <= 1 ? 3 : 2;
+    let hiddenThreadsCount = 0;
+
+    const renderThreadRow = (t) => {
       if (editingItem?.type === "thread" && editingItem.id === t.id) return renderThreadEditor(t);
       const isRes = t.status === "resolved";
       const isSecret = t.kind === "secret" && !isRes;
-      const kindLabel = NS.config.KIND_LABELS[t.kind] || t.kind;
+      const metaParts = [];
+      if (t.title && t.detail) metaParts.push(`<span>${e(t.detail)}</span>`);
+      if (t.deadline) metaParts.push(`<span class="um-meta-chip">◷ ${e(t.deadline)}</span>`);
+      if (Array.isArray(t.unaware) && t.unaware.length) metaParts.push(`<span class="um-meta-chip secret">🔒 모름: ${e(t.unaware.join(", "))}</span>`);
       return `
         <div class="um-thread-row ${isRes ? "is-resolved" : ""}">
           <button type="button" class="um-check-btn ${isRes ? "done" : (isSecret ? "secret" : "")}" data-act="toggle-thread" data-id="${e(t.id)}" title="${isRes ? "다시 열기" : "끝남 처리"}">
             ${isRes ? "✓" : (isSecret ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>` : "")}
           </button>
           <div class="um-thread-body" data-act="edit-thread" data-id="${e(t.id)}">
-            <div class="um-thread-text"><span class="um-kind-badge ${e(t.kind)}">${e(kindLabel)}</span>${e(t.title || t.detail)}</div>
-            ${t.title && t.detail ? `<div class="um-thread-meta">◷ ${e(t.detail)}</div>` : ""}
+            <div class="um-thread-text">${e(t.title || t.detail)}</div>
+            ${metaParts.length ? `<div class="um-thread-meta">${metaParts.join("")}</div>` : ""}
           </div>
+        </div>`;
+    };
+
+    const threadGroupsHtml = nonEmptyGroups.map((g) => {
+      const visible = expandThreads ? g.items : g.items.slice(0, perGroupCap);
+      if (!expandThreads && g.items.length > perGroupCap) hiddenThreadsCount += g.items.length - perGroupCap;
+      return `
+        <div class="um-group">
+          <div class="um-subsec-head">
+            <span class="um-subsec-title"><span class="um-kind-badge ${e(g.kind)}" style="margin-right:0">${e(g.label)}</span></span>
+            <span class="um-subsec-count">${g.items.length}</span>
+          </div>
+          ${visible.map(renderThreadRow).join("")}
         </div>`;
     }).join("");
 
@@ -1167,14 +1246,13 @@
 
         <section class="um-sec">
           <div class="um-sec-head">
-            <span class="um-sec-title">진행 중인 일</span>
-            <span class="um-sec-hint">끝나면 체크해 주세요</span>
+            <span class="um-sec-title">진행 중인 일 <span class="um-sec-count">${threads.length}</span></span>
+            ${(hiddenThreadsCount > 0 || (expandThreads && nonEmptyGroups.some((g) => g.items.length > perGroupCap)))
+              ? `<button type="button" class="um-pill-btn" data-act="expand-threads">${expandThreads ? "접기" : `${hiddenThreadsCount}개 더 보기`}</button>`
+              : `<span class="um-sec-hint">끝나면 체크해 주세요</span>`}
           </div>
-          ${shownThreads.length
-            ? `<div class="um-group">
-                ${threadsHtml}
-                ${threads.length > 3 ? `<button type="button" class="um-expand-row" data-act="expand-threads"><span>${expandThreads ? "접기" : `${threads.length - 3}개 더 보기`}</span><span>${expandThreads ? "⌃" : "⌄"}</span></button>` : ""}
-              </div>`
+          ${nonEmptyGroups.length
+            ? `<div class="um-thread-groups">${threadGroupsHtml}</div>`
             : `<div class="um-empty">아직 진행 중인 일이 없어요. 아래 입력창이나 [관리]에서 추가해 보세요.</div>`}
         </section>
 
@@ -1271,7 +1349,13 @@
           ${backBtn}
           <div class="um-info">분류 완료! <b>장면 ${pendingImport.scenes.length}</b> · <b>진행 중인 일 ${pendingImport.threads.length}</b> · <b>인물 정보 ${pendingImport.facts.length}</b>${pendingImport.salvaged ? `<br><span style="color:#ffd88a">※ 응답 일부가 잘렸거나 JSON 문법 오류가 있어, 완성된 항목만 안전하게 복구했습니다.</span>` : ""}</div>
           ${pendingImport.scenes.map((sc) => `<div class="um-scene-card"><div class="um-scene-title">${e(sc.title)}</div><div class="um-scene-text">${e(sc.summary)}</div></div>`).join("")}
-          ${pendingImport.threads.map((t) => `<div class="um-scene-card"><div class="um-scene-title">${e(NS.config.KIND_LABELS[t.kind] || t.kind)} · ${e(t.title)}</div><div class="um-scene-text">${e(t.detail)}</div></div>`).join("")}
+          ${pendingImport.threads.map((t) => {
+            const tags = [
+              t.deadline ? `◷ ${e(t.deadline)}` : "",
+              Array.isArray(t.unaware) && t.unaware.length ? `🔒 모름: ${e(t.unaware.join(", "))}` : ""
+            ].filter(Boolean).join(" · ");
+            return `<div class="um-scene-card"><div class="um-scene-title">${e(NS.config.KIND_LABELS[t.kind] || t.kind)} · ${e(t.title)}</div><div class="um-scene-text">${e(t.detail)}${tags ? `<br><span class="um-muted">${tags}</span>` : ""}</div></div>`;
+          }).join("")}
           <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:#d6d6e2;cursor:pointer">
             <input type="checkbox" id="umMarkFolded" checked>
             현재 창(${s.windowTurns}턴) 이전 대화는 이미 반영된 것으로 표시
@@ -1639,13 +1723,17 @@
           if (act === "save-thread") {
             const title = document.getElementById("umEdThreadTitle")?.value.trim() || "";
             const detail = document.getElementById("umEdThreadDetail")?.value.trim() || "";
+            const deadline = document.getElementById("umEdThreadDeadline")?.value.trim() || "";
+            const unaware = document.getElementById("umEdThreadUnaware")?.value.trim() || "";
             if (!title && !detail) return showNotice("내용을 입력해 주세요.", true);
             const item = NS.core.normalizeThread({
               id: id || NS.core.genId("th"),
               kind: document.getElementById("umEdThreadKind")?.value || "pending",
               status: document.getElementById("umEdThreadStatus")?.value || "open",
               title,
-              detail
+              detail,
+              deadline,
+              unaware
             });
             const next = [...entry.ledger.threads];
             const idx = next.findIndex((x) => x.id === item.id);
