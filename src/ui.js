@@ -388,12 +388,40 @@
         flex-shrink: 0;
       }
 
-      /* 본문 스크롤 */
+      /* 본문 스크롤 (다크 테마 스크롤바 적용) */
+      .um-scroll,
+      .um-note-scroll,
+      .um-preview {
+        scrollbar-width: thin;
+        scrollbar-color: #3c3a4c transparent;
+      }
+      .um-scroll::-webkit-scrollbar,
+      .um-note-scroll::-webkit-scrollbar,
+      .um-preview::-webkit-scrollbar {
+        width: 5px;
+        height: 5px;
+      }
+      .um-scroll::-webkit-scrollbar-track,
+      .um-note-scroll::-webkit-scrollbar-track,
+      .um-preview::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      .um-scroll::-webkit-scrollbar-thumb,
+      .um-note-scroll::-webkit-scrollbar-thumb,
+      .um-preview::-webkit-scrollbar-thumb {
+        background: #3c3a4c;
+        border-radius: 999px;
+      }
+      .um-scroll::-webkit-scrollbar-thumb:hover,
+      .um-note-scroll::-webkit-scrollbar-thumb:hover,
+      .um-preview::-webkit-scrollbar-thumb:hover {
+        background: #57526d;
+      }
       .um-scroll {
         flex: 1;
         overflow-y: auto;
         overscroll-behavior: contain;
-        padding: 8px 16px 20px;
+        padding: 10px 14px 20px;
         display: flex;
         flex-direction: column;
         gap: 18px;
@@ -804,6 +832,7 @@
         font-size: 13px;
       }
       .um-field textarea { min-height: 82px; resize: vertical; line-height: 1.5; }
+      .um-field select { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; height: 38px; }
       .um-grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
       .um-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
       .um-btn {
@@ -874,7 +903,10 @@
         color: #ddd8ef;
         white-space: pre-wrap;
         word-break: break-word;
-        min-height: 110px;
+        min-height: 90px;
+        max-height: 280px;
+        overflow-y: auto;
+        overscroll-behavior: contain;
       }
       .um-stat-grid {
         display: grid;
@@ -1781,7 +1813,7 @@
           <button type="button" class="um-btn primary" data-act="save-settings">설정 저장</button>
         </div>
         <div class="um-row" style="border-top:1px solid #2b2b36;padding-top:8px">
-          <button type="button" class="um-btn primary" data-act="manual-fold" ${foldBusy ? "disabled" : ""}>${foldBusy ? "정리 중…" : "밀린 대화 전체 정리 (1턴~)"}</button>
+          <button type="button" class="um-btn primary" style="flex:1;justify-content:center;display:inline-flex" data-act="manual-fold" ${foldBusy ? "disabled" : ""}>${foldBusy ? "정리 중…" : "밀린 대화 전체 정리 (1턴~)"}</button>
           ${foldBusy ? `<button type="button" class="um-btn danger" data-act="stop-fold">중지</button>` : ""}
         </div>
         <div class="um-row" style="align-items:flex-end">

@@ -157,20 +157,21 @@
     const list = (Array.isArray(facts) ? facts : []).filter((f) => f && f.text);
     const map = new Map();
     for (const f of list) {
-      const key = String(f.who || "").trim() || "__etc__";
+      const rawWho = String(f.who || "").trim();
+      const key = (!rawWho || rawWho === "공통") ? "공통" : rawWho;
       if (!map.has(key)) map.set(key, []);
       map.get(key).push(f);
     }
     const charName = String(orderOpts?.charName || "").trim();
     const personaName = String(orderOpts?.personaName || "").trim();
     const priority = [];
-    if (charName && map.has(charName)) priority.push(charName);
-    if (personaName && personaName !== charName && map.has(personaName)) priority.push(personaName);
-    const others = [...map.keys()].filter((k) => k !== "__etc__" && !priority.includes(k));
-    const keys = [...priority, ...others, ...(map.has("__etc__") ? ["__etc__"] : [])];
+    if (charName && charName !== "공통" && map.has(charName)) priority.push(charName);
+    if (personaName && personaName !== "공통" && personaName !== charName && map.has(personaName)) priority.push(personaName);
+    const others = [...map.keys()].filter((k) => k !== "공통" && !priority.includes(k));
+    const keys = [...priority, ...others, ...(map.has("공통") ? ["공통"] : [])];
     return keys.map((k) => ({
       key: k,
-      label: k === "__etc__" ? "공통" : k,
+      label: k,
       items: map.get(k)
     }));
   }
