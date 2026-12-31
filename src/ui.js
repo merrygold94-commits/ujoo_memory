@@ -91,16 +91,6 @@
         box-sizing: border-box !important;
         transition: none !important;
       }
-      #${BTN_ID}.has-mem::after {
-        content: "";
-        position: absolute;
-        top: 6px;
-        right: 6px;
-        width: 5px;
-        height: 5px;
-        border-radius: 50%;
-        background: #b794ff;
-      }
 
       /* 모달 오버레이 */
       #${OVERLAY_ID} {
@@ -1103,10 +1093,6 @@
       btn.style.setProperty("left", "auto", "important");
       btn.style.setProperty("right", "106px", "important");
     }
-
-    const { ch } = getActiveCtx();
-    const cached = ch ? NS.db.getCached(ch.id) : null;
-    btn.classList.toggle("has-mem", Boolean(cached?.ledger?.settings?.enabled !== false && ((cached?.scenes?.length || 0) + (cached?.ledger?.threads?.length || 0) + (cached?.ledger?.facts?.length || 0)) > 0));
   }
 
   // ---------------------------------------------------------
@@ -1574,10 +1560,19 @@
       keepsakes: "소중한 물건 추가",
       notebook: "인물 수첩 메모 추가"
     };
+    const latestSceneTime = (() => {
+      const list = Array.isArray(entry.scenes) ? entry.scenes : [];
+      for (let i = list.length - 1; i >= 0; i--) {
+        const parsed = NS.core.parseShortDate?.(list[i]?.time_label || "");
+        if (parsed) return NS.core.formatShortDate(parsed);
+      }
+      return "";
+    })();
     const popupFields = notePopupKind === "trackers"
       ? `<div class="um-field"><label>이름</label><input id="umExTkLabel" placeholder="예: 대본 리딩"></div>
-         <div class="um-field"><label>값</label><input id="umExTkVal" placeholder="예: D-2 / 12일째"></div>
-         <div class="um-field"><label>정확한 날짜 (선택)</label><input id="umExTkDate" placeholder="예: 2025년 6월 21일 / 2025-06-21"></div>`
+         <div class="um-field"><label>값</label><input id="umExTkVal" placeholder="예: D-7 / 12일째"></div>
+         <div class="um-field"><label>작중 오늘(기준) 날짜 (자동 계산용)</label><input id="umExTkBaseDate" value="${e(latestSceneTime)}" placeholder="예: 24/1/3"></div>
+         <div class="um-field"><label>정확한 목표 날짜 (비우면 자동 계산)</label><input id="umExTkDate" placeholder="예: 24/1/10 (비우면 D-N 기준 자동)"></div>`
       : notePopupKind === "places"
         ? `<div class="um-field"><label>장소명</label><input id="umExPlName" placeholder="예: 제작사 본사 7층"></div>
            <div class="um-field"><label>특징 · 변화</label><textarea id="umExPlDetail" style="min-height:70px" placeholder="장소에 대한 기억이나 변화"></textarea></div>`
@@ -1621,7 +1616,10 @@
           <span class="um-sec-title">트래커 <span class="um-sec-count">${trackers.length}</span></span>
           <div class="um-sec-actions"><button type="button" class="um-pill-btn" data-act="open-note-popup" data-kind="trackers">＋ 추가</button></div>
         </div>
-        ${renderMiniList(trackers, "trackers", (t) => `<b>${e(t.label)}</b> · ${e(t.value)}${t.date ? `<br><span class="um-muted">📅 ${e(t.date)}</span>` : ""}`)}
+        ${renderMiniList(trackers, "trackers", (t) => {
+          const dt = t.date || NS.core.computeTrackerDate?.(t.value, latestSceneTime) || "";
+          return `<b>${e(t.label)}</b> · ${e(t.value)}${dt ? ` <span class="um-muted">(${e(dt)})</span>` : ""}`;
+        })}
       </section>
 
       <section class="um-sec">
@@ -2148,8 +2146,12 @@
             if (kind === "trackers") {
               const label = document.getElementById("umExTkLabel")?.value.trim() || "";
               const value = document.getElementById("umExTkVal")?.value.trim() || "";
-              const date = document.getElementById("umExTkDate")?.value.trim() || "";
+              const baseDate = document.getElementById("umExTkBaseDate")?.value.trim() || "";
+              let date = document.getElementById("umExTkDate")?.value.trim() || "";
               if (!label || !value) return showNotice("이름과 값을 입력해 주세요.", true);
+              if (!date && baseDate && NS.core.computeTrackerDate) {
+                date = NS.core.computeTrackerDate(value, baseDate);
+              }
               item = { id: NS.core.genId("tk"), label, value, date, kind: "note" };
             } else if (kind === "places") {
               const name = document.getElementById("umExPlName")?.value.trim() || "";

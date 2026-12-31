@@ -218,6 +218,53 @@
     return lines.join("\n");
   }
 
+  function parseShortDate(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return null;
+    // YYYY년 M월 D일
+    let m = s.match(/(\d{2,4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일/);
+    if (m) {
+      const y = Number(m[1]) < 100 ? 2000 + Number(m[1]) : Number(m[1]);
+      return new Date(y, Number(m[2]) - 1, Number(m[3]));
+    }
+    // YY/M/D, YYYY-MM-DD, YYYY.M.D
+    m = s.match(/(\d{2,4})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{1,2})/);
+    if (m) {
+      const y = Number(m[1]) < 100 ? 2000 + Number(m[1]) : Number(m[1]);
+      return new Date(y, Number(m[2]) - 1, Number(m[3]));
+    }
+    return null;
+  }
+
+  function formatShortDate(d) {
+    if (!(d instanceof Date) || Number.isNaN(d.getTime())) return "";
+    const yy = String(d.getFullYear() % 100).padStart(2, "0");
+    return `${yy}/${d.getMonth() + 1}/${d.getDate()}`;
+  }
+
+  function computeTrackerDate(value, baseDateRaw) {
+    const base = parseShortDate(baseDateRaw);
+    if (!base) return "";
+    const v = String(value || "").trim();
+    const dMinus = v.match(/D\s*-\s*(\d+)/i);
+    if (dMinus) {
+      const out = new Date(base.getFullYear(), base.getMonth(), base.getDate() + Number(dMinus[1]));
+      return formatShortDate(out);
+    }
+    const dPlus = v.match(/D\s*\+\s*(\d+)/i);
+    if (dPlus) {
+      const out = new Date(base.getFullYear(), base.getMonth(), base.getDate() - Number(dPlus[1]));
+      return formatShortDate(out);
+    }
+    const daySince = v.match(/(\d+)\s*일\s*째/);
+    if (daySince) {
+      const n = Math.max(1, Number(daySince[1]));
+      const out = new Date(base.getFullYear(), base.getMonth(), base.getDate() - (n - 1));
+      return formatShortDate(out);
+    }
+    return "";
+  }
+
   /** 동적 회상 기억 (history 뒤 / 현재 사용자 메시지 직전 주입 → 앞쪽 캐시를 깨지 않음) */
   function renderRecalledMemory(scenes, extras = null) {
     const list = Array.isArray(scenes) ? scenes.filter(Boolean) : [];
@@ -249,7 +296,10 @@
     }
     if (extras && typeof extras === "object") {
       if (Array.isArray(extras.trackers) && extras.trackers.length) {
-        sections.push(`[트래커]\n${extras.trackers.map((t) => `- ${t.label}: ${t.value}${t.date ? ` (${t.date})` : ""}`).join("\n")}`);
+        sections.push(`[트래커]\n${extras.trackers.map((t) => {
+          const dt = t.date || computeTrackerDate(t.value, extras.baseDate || "");
+          return `- ${t.label}: ${t.value}${dt ? ` (${dt})` : ""}`;
+        }).join("\n")}`);
       }
       if (Array.isArray(extras.places) && extras.places.length) {
         sections.push(`[관련 장소]\n${extras.places.map((p) => `- ${p.name}: ${p.detail}`).join("\n")}`);
@@ -468,6 +518,9 @@
     escapeHtml,
     THREAD_GROUP_ORDER,
     groupFactsByPerson,
+    parseShortDate,
+    formatShortDate,
+    computeTrackerDate,
     normalizeThread,
     normalizeFact,
     normalizeQuote,

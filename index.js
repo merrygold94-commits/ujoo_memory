@@ -100,7 +100,11 @@
     const extras = typeof NS.recall.collectRecallExtras === "function"
       ? NS.recall.collectRecallExtras(entry.ledger.settings, msgs, currentText)
       : null;
-    if (extras) extras.orderOpts = { charName: chara?.name || "", personaName: activePersona?.name || "" };
+    if (extras) {
+      extras.orderOpts = { charName: chara?.name || "", personaName: activePersona?.name || "" };
+      const latestTimed = [...(entry.scenes || [])].reverse().find((sc) => sc?.time_label);
+      extras.baseDate = latestTimed?.time_label || "";
+    }
     const recall = NS.core.renderRecalledMemory(recalledList.map((x) => x.scene), extras);
 
     return {
