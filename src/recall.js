@@ -122,5 +122,95 @@
       .slice(0, maxPicks);
   }
 
-  NS.recall = { tokenize, fastRecall };
+  /** 현재 대화와 맞물리는 부가 기억(장소·물건·트래커·인물 수첩) — 모두 맨 뒤(memory_recall)에 넣어 캐시 보존 */
+  function collectRecallExtras(settings, recentMessages, currentText) {
+    const s = settings || {};
+    const tail = (Array.isArray(recentMessages) ? recentMessages : [])
+      .slice(-6)
+      .map((m) => String(m?.text || m?.content || ""))
+      .join(" ");
+    const haystack = `${tail} ${currentText || ""}`.toLowerCase();
+
+    const trackers = Array.isArray(s.trackers) ? s.trackers.slice(0, 10) : [];
+    const places = (Array.isArray(s.places) ? s.places : []).filter((p) => {
+      const name = String(p?.name || "").trim().toLowerCase();
+      return name.length >= 2 && haystack.includes(name);
+    }).slice(0, 4);
+    const keepsakes = (Array.isArray(s.keepsakes) ? s.keepsakes : []).filter((k) => {
+      const name = String(k?.name || "").trim().toLowerCase();
+      return name.length >= 2 && haystack.includes(name);
+    }).slice(0, 4);
+    const notebook = (Array.isArray(s.notebook) ? s.notebook : []).filter((n) => {
+      const who = String(n?.who || "").trim().toLowerCase();
+      return who.length >= 2 && haystack.includes(who);
+    }).slice(0, 8);
+    return { trackers, places, keepsakes, notebook };
+  }
+
+  /** AI 기반 회상 (선택 ON/OFF): 목차(챕터+장면)에서 저렴한 모델이 직접 장면 ID를 선택, 실패 시 fastRecall 폴백 */
+  async function modelRecall(scenes, ledger, recentMessages, currentText, options = {}) {
+    const list = Array.isArray(scenes) ? scenes.filter(Boolean) : [];
+    if (!list.length) return [];
+    const maxPicks = Math.max(1, Math.min(6, Number(options.maxRecallScenes) || 3));
+    const conn = options.connection;
+    if (!conn || !conn.key) {
+      return fastRecall(list, ledger, recentMessages, currentText, options);
+    }
+
+    const chapters = Array.isArray(ledger?.settings?.chapters) ? ledger.settings.chapters : [];
+    const chapterOf = new Map();
+    for (const c of chapters) for (const sid of (c.scene_ids || [])) chapterOf.set(sid, c);
+
+    const tocLines = [];
+    let lastCh = null;
+    for (const s of list) {
+      const ch = chapterOf.get(s.scene_id) || null;
+      if (ch && ch !== lastCh) {
+        tocLines.push(`## ${ch.id} ${ch.title}: ${ch.summary}`);
+        lastCh = ch;
+      }
+      tocLines.push(`${s.scene_id} | ${[s.time_label, s.place].filter(Boolean).join("·")} | ${s.title}: ${String(s.summary || "").slice(0, 90)}`);
+    }
+    const toc = tocLines.join("\n").slice(-24000);
+    const recentTxt = (Array.isArray(recentMessages) ? recentMessages : [])
+      .slice(-4)
+      .map((m) => `${m.role === "user" ? "사용자" : "캐릭터"}: ${String(m.text || "").slice(-400)}`)
+      .join("\n");
+
+    try {
+      const raw = await NS.core.callJsonWithFallback({
+        connection: conn,
+        messages: [
+          {
+            role: "system",
+            content: `장기 롤플레이 기억 관리자. 목차에서 지금 대화에 꼭 필요한 과거 장면만 최대 ${maxPicks}개 골라 JSON으로 출력해.\n형식: {"recall":[{"scene_id":"...","why":"짧은 이유"}]}\n필요 없으면 {"recall":[]}. 설명 없이 JSON만 출력.`
+          },
+          {
+            role: "user",
+            content: `【장면 목차】\n${toc}\n\n【최근 대화】\n${recentTxt}\n\n【방금 입력】\n${String(currentText || "").slice(-800)}`
+          }
+        ],
+        maxTokens: 600,
+        temperature: 0.1,
+        retries: 0
+      });
+      const parsed = NS.core.extractJsonObject(raw);
+      const arr = Array.isArray(parsed?.recall) ? parsed.recall : [];
+      const byId = new Map(list.map((s) => [s.scene_id, s]));
+      const out = [];
+      for (const r of arr) {
+        const sid = String(r?.scene_id || r?.scene || "").trim();
+        const sc = byId.get(sid);
+        if (!sc || out.some((x) => x.scene.scene_id === sid)) continue;
+        out.push({ scene: sc, score: 10, matched: [String(r?.why || "AI 선택").slice(0, 20)] });
+        if (out.length >= maxPicks) break;
+      }
+      return out;
+    } catch (err) {
+      console.warn("[UjooMemory] modelRecall 실패 → fastRecall 폴백:", err?.message || err);
+      return fastRecall(list, ledger, recentMessages, currentText, options);
+    }
+  }
+
+  NS.recall = { tokenize, fastRecall, modelRecall, collectRecallExtras };
 })();

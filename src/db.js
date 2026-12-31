@@ -154,7 +154,7 @@
       summary: s.summary,
       time_label: s.time_label,
       place: s.place,
-      events: s.events,
+      events: typeof NS.core.packSceneEvents === "function" ? NS.core.packSceneEvents(s) : s.events,
       keywords: s.keywords,
       start_index: s.start_index,
       end_index: s.end_index,

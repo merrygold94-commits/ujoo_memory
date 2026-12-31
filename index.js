@@ -14,6 +14,8 @@
     "src/core.js",
     "src/db.js",
     "src/recall.js",
+    "src/conflicts.js",
+    "src/chapters.js",
     "src/fold.js",
     "src/import-summary.js",
     "src/correct.js",
@@ -38,7 +40,31 @@
 
   let disposed = false;
   let prevPromptHook = null;
+  let prevPrepareHook = null;
   let prevTurnHook = null;
+  let cachedModelRecall = { key: "", list: null };
+
+  async function prepareMemoryHook(chara, ch, currentText) {
+    if (typeof prevPrepareHook === "function") {
+      try { await prevPrepareHook(chara, ch, currentText); } catch (_) {}
+    }
+    if (disposed || !ch?.id) return;
+    const NS = window.__ujooMemModules;
+    const entry = NS?.db?.getCached?.(ch.id);
+    if (!entry || !entry.loaded || entry.ledger?.settings?.enabled === false) return;
+    if (entry.ledger?.settings?.recallMode !== "model") return;
+    const conn = NS.config.resolveConnection(entry.ledger.settings, chara);
+    if (!conn || !conn.key) return;
+    const key = `${ch.id}::${String(currentText || "").slice(0, 200)}::${entry.scenes.length}`;
+    const list = await NS.recall.modelRecall(
+      entry.scenes,
+      entry.ledger,
+      Array.isArray(ch.messages) ? ch.messages : [],
+      currentText,
+      { ...entry.ledger.settings, connection: conn }
+    );
+    cachedModelRecall = { key, list };
+  }
 
   function promptMemoryHook(chara, ch, currentText) {
     const out = typeof prevPromptHook === "function" ? prevPromptHook(chara, ch, currentText) : null;
@@ -50,14 +76,15 @@
     }
 
     const stable = NS.core.renderStableMemory(entry.ledger);
-    const recalledList = NS.recall.fastRecall(
-      entry.scenes,
-      entry.ledger,
-      Array.isArray(ch.messages) ? ch.messages : [],
-      currentText,
-      entry.ledger.settings
-    );
-    const recall = NS.core.renderRecalledMemory(recalledList.map((x) => x.scene));
+    const msgs = Array.isArray(ch.messages) ? ch.messages : [];
+    const rKey = `${ch.id}::${String(currentText || "").slice(0, 200)}::${entry.scenes.length}`;
+    const recalledList = (entry.ledger?.settings?.recallMode === "model" && cachedModelRecall.key === rKey && Array.isArray(cachedModelRecall.list))
+      ? cachedModelRecall.list
+      : NS.recall.fastRecall(entry.scenes, entry.ledger, msgs, currentText, entry.ledger.settings);
+    const extras = typeof NS.recall.collectRecallExtras === "function"
+      ? NS.recall.collectRecallExtras(entry.ledger.settings, msgs, currentText)
+      : null;
+    const recall = NS.core.renderRecalledMemory(recalledList.map((x) => x.scene), extras);
 
     return {
       stable: [out?.stable, stable].filter(Boolean).join("\n\n"),
@@ -82,6 +109,9 @@
     disposed = true;
     if (window.__ujooPromptMemoryHook === promptMemoryHook) {
       window.__ujooPromptMemoryHook = prevPromptHook || undefined;
+    }
+    if (window.__ujooPrepareMemoryHook === prepareMemoryHook) {
+      window.__ujooPrepareMemoryHook = prevPrepareHook || undefined;
     }
     if (window.__ujooOnTurnComplete === onTurnCompleteHook) {
       window.__ujooOnTurnComplete = prevTurnHook || undefined;
@@ -125,8 +155,10 @@
     if (disposed) return;
 
     prevPromptHook = typeof window.__ujooPromptMemoryHook === "function" ? window.__ujooPromptMemoryHook : null;
+    prevPrepareHook = typeof window.__ujooPrepareMemoryHook === "function" ? window.__ujooPrepareMemoryHook : null;
     prevTurnHook = typeof window.__ujooOnTurnComplete === "function" ? window.__ujooOnTurnComplete : null;
     window.__ujooPromptMemoryHook = promptMemoryHook;
+    window.__ujooPrepareMemoryHook = prepareMemoryHook;
     window.__ujooOnTurnComplete = onTurnCompleteHook;
 
     window.__ujooMemModules.ui.mount();

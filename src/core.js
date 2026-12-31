@@ -51,11 +51,57 @@
     };
   }
 
+  function normalizeQuote(raw) {
+    if (!raw) return null;
+    if (typeof raw === "string") {
+      const text = raw.trim().slice(0, 260);
+      return text ? { text, by: "", to: "" } : null;
+    }
+    if (typeof raw !== "object") return null;
+    const text = String(raw.text || raw.line || "").trim().slice(0, 260);
+    if (!text) return null;
+    return {
+      text,
+      by: String(raw.by || "").trim().slice(0, 40),
+      to: String(raw.to || "").trim().slice(0, 40)
+    };
+  }
+
+  function normalizeRecollection(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const who = String(raw.who || "").trim().slice(0, 40);
+    const text = String(raw.text || "").trim().slice(0, 240);
+    const kept = String(raw.kept || "").trim().slice(0, 180);
+    const remembers = ["full", "partial", "none"].includes(raw.remembers) ? raw.remembers : "full";
+    if (!who || (!text && !kept && remembers === "full")) return null;
+    return { who, remembers, text, kept };
+  }
+
   function normalizeScene(raw) {
     const s = raw && typeof raw === "object" ? raw : {};
-    const events = Array.isArray(s.events)
-      ? s.events.map((e) => String(typeof e === "string" ? e : (e?.text || "")).trim()).filter(Boolean).slice(0, 10)
-      : [];
+    const events = [];
+    const quotes = [];
+    const recollections = [];
+    for (const e of (Array.isArray(s.events) ? s.events : [])) {
+      if (e && typeof e === "object" && e._t === "q") {
+        const q = normalizeQuote(e);
+        if (q) quotes.push(q);
+      } else if (e && typeof e === "object" && e._t === "r") {
+        const r = normalizeRecollection(e);
+        if (r) recollections.push(r);
+      } else {
+        const txt = String(typeof e === "string" ? e : (e?.text || "")).trim();
+        if (txt) events.push(txt);
+      }
+    }
+    for (const rq of (Array.isArray(s.quotes) ? s.quotes : [])) {
+      const q = normalizeQuote(rq);
+      if (q) quotes.push(q);
+    }
+    for (const rr of (Array.isArray(s.recollections) ? s.recollections : [])) {
+      const r = normalizeRecollection(rr);
+      if (r) recollections.push(r);
+    }
     const keywords = Array.isArray(s.keywords)
       ? [...new Set(s.keywords.map((k) => String(k || "").trim()).filter(Boolean))].slice(0, 16)
       : [];
@@ -65,7 +111,9 @@
       summary: String(s.summary || "").trim().slice(0, 1200),
       time_label: String(s.time_label || s.time || "").trim().slice(0, 100),
       place: String(s.place || "").trim().slice(0, 100),
-      events,
+      events: events.slice(0, 10),
+      quotes: quotes.slice(0, 8),
+      recollections: recollections.slice(0, 10),
       keywords,
       start_index: s.start_index != null && Number.isFinite(Number(s.start_index)) ? Number(s.start_index) : null,
       end_index: s.end_index != null && Number.isFinite(Number(s.end_index)) ? Number(s.end_index) : null,
@@ -73,6 +121,18 @@
       created_at: s.created_at || new Date().toISOString(),
       updated_at: s.updated_at || new Date().toISOString()
     };
+  }
+
+  /** user_memory_scenes.events(jsonb)에 quotes·recollections를 무스키마 호환으로 함께 직렬화 */
+  function packSceneEvents(scene) {
+    const out = (Array.isArray(scene?.events) ? scene.events : []).map((x) => String(x || "").trim()).filter(Boolean).slice(0, 10);
+    for (const q of (Array.isArray(scene?.quotes) ? scene.quotes : []).slice(0, 8)) {
+      if (q && q.text) out.push({ _t: "q", text: q.text, by: q.by || "", to: q.to || "" });
+    }
+    for (const r of (Array.isArray(scene?.recollections) ? scene.recollections : []).slice(0, 10)) {
+      if (r && r.who) out.push({ _t: "r", who: r.who, remembers: r.remembers || "full", text: r.text || "", kept: r.kept || "" });
+    }
+    return out;
   }
 
   function emptyLedger(chatId) {
@@ -133,21 +193,49 @@
   }
 
   /** 동적 회상 기억 (history 뒤 / 현재 사용자 메시지 직전 주입 → 앞쪽 캐시를 깨지 않음) */
-  function renderRecalledMemory(scenes) {
+  function renderRecalledMemory(scenes, extras = null) {
     const list = Array.isArray(scenes) ? scenes.filter(Boolean) : [];
-    if (!list.length) return "";
-    const lines = ["[관련 과거장면]"];
-    for (const s of list) {
-      const meta = [s.time_label, s.place].filter(Boolean).join("·");
-      lines.push(`• ${s.title}${meta ? ` (${meta})` : ""}`);
-      if (s.summary) lines.push(`  ${s.summary}`);
-      if (Array.isArray(s.events) && s.events.length) {
-        for (const ev of s.events.slice(0, 6)) {
-          lines.push(`  - ${ev}`);
+    const sections = [];
+    if (list.length) {
+      const lines = ["[관련 과거장면]"];
+      for (const s of list) {
+        const meta = [s.time_label, s.place].filter(Boolean).join("·");
+        lines.push(`• ${s.title}${meta ? ` (${meta})` : ""}`);
+        if (s.summary) lines.push(`  ${s.summary}`);
+        if (Array.isArray(s.events) && s.events.length) {
+          for (const ev of s.events.slice(0, 6)) lines.push(`  - ${ev}`);
+        }
+        if (Array.isArray(s.quotes) && s.quotes.length) {
+          for (const q of s.quotes.slice(0, 4)) {
+            const who = q.by ? ` (${q.by}${q.to ? `→${q.to}` : ""})` : "";
+            lines.push(`  "${q.text}"${who}`);
+          }
+        }
+        if (Array.isArray(s.recollections) && s.recollections.length) {
+          for (const r of s.recollections.slice(0, 6)) {
+            if (r.remembers === "none") lines.push(`  [${r.who}:기억못함]`);
+            else if (r.remembers === "partial") lines.push(`  [${r.who}:흐릿] ${r.kept || r.text}`);
+            else if (r.text) lines.push(`  [${r.who}] ${r.text}`);
+          }
         }
       }
+      sections.push(lines.join("\n").trim());
     }
-    return lines.join("\n").trim();
+    if (extras && typeof extras === "object") {
+      if (Array.isArray(extras.trackers) && extras.trackers.length) {
+        sections.push(`[트래커]\n${extras.trackers.map((t) => `- ${t.label}: ${t.value}`).join("\n")}`);
+      }
+      if (Array.isArray(extras.places) && extras.places.length) {
+        sections.push(`[관련 장소]\n${extras.places.map((p) => `- ${p.name}: ${p.detail}`).join("\n")}`);
+      }
+      if (Array.isArray(extras.keepsakes) && extras.keepsakes.length) {
+        sections.push(`[관련 물건]\n${extras.keepsakes.map((k) => `- ${k.name}${k.owner ? `(${k.owner})` : ""}: ${k.detail}`).join("\n")}`);
+      }
+      if (Array.isArray(extras.notebook) && extras.notebook.length) {
+        sections.push(`[인물 수첩]\n${extras.notebook.map((n) => `- ${n.who}: ${n.text}`).join("\n")}`);
+      }
+    }
+    return sections.join("\n\n").trim();
   }
 
   function repairCommonJson(str) {
@@ -353,7 +441,10 @@
     THREAD_GROUP_ORDER,
     normalizeThread,
     normalizeFact,
+    normalizeQuote,
+    normalizeRecollection,
     normalizeScene,
+    packSceneEvents,
     emptyLedger,
     renderStableMemory,
     renderRecalledMemory,

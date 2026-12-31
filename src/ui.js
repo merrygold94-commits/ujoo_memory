@@ -28,6 +28,8 @@
   let statusMessage = "";
   let sceneFilter = "";
   let previewQuery = "";
+  let recentFoldTurnsInput = "40";
+  let lastRenderKey = "";
   let rafId = null;
   let lastChatId = null;
   let lastMenuBtn = null;
@@ -1088,6 +1090,14 @@
           <textarea id="umEdSceneEvents" style="min-height:66px">${e((cur.events || []).join("\n"))}</textarea>
         </div>
         <div class="um-field">
+          <label>원문 대사 인용 (한 줄에 하나: 화자|청자|대사)</label>
+          <textarea id="umEdSceneQuotes" style="min-height:58px" placeholder="예: 이도하|차유건|다신 도망가지 마">${e((cur.quotes || []).map((q) => `${q.by || ""}|${q.to || ""}|${q.text || ""}`).join("\n"))}</textarea>
+        </div>
+        <div class="um-field">
+          <label>인물별 기억 정도 (한 줄에 하나: 인물|full·partial·none|내용)</label>
+          <textarea id="umEdSceneRecols" style="min-height:58px" placeholder="예: 한정우|none|술에 취해 기억 못 함">${e((cur.recollections || []).map((r) => `${r.who || ""}|${r.remembers || "full"}|${r.kept || r.text || ""}`).join("\n"))}</textarea>
+        </div>
+        <div class="um-field">
           <label>검색 키워드 (쉼표로 구분)</label>
           <input id="umEdSceneKeywords" value="${e((cur.keywords || []).join(", "))}" placeholder="예: 옥상, 반지, 화해">
         </div>
@@ -1146,7 +1156,8 @@
           <div class="um-person-head-title">${e(currentPersonObj.name)} <span class="um-person-role">${e(currentPersonObj.role)}</span></div>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
             <button type="button" class="um-pill-btn" data-act="quick-add-fact">＋ 정보 추가</button>
-            <button type="button" class="um-pill-btn" data-act="hide-person" data-name="${e(currentPersonObj.name)}">목록에서 빼기</button>
+            <button type="button" class="um-pill-btn" data-act="hide-person" data-name="${e(currentPersonObj.name)}">숨기기</button>
+            ${currentPersonObj.role === "등장인물" ? `<button type="button" class="um-pill-btn" style="border-color:#7e3a4e;color:#ffb8c9;background:#341c25" data-act="del-person" data-name="${e(currentPersonObj.name)}">삭제</button>` : ""}
           </div>
         </div>`
       : "";
@@ -1229,6 +1240,8 @@
           <div class="um-scene-title">${s.time_label ? `<span class="um-scene-time">${e(s.time_label)}</span>` : ""}${e(s.title)}</div>
           ${s.summary ? `<div class="um-scene-text">${e(s.summary)}</div>` : ""}
           ${Array.isArray(s.events) && s.events.length ? `<ul class="um-scene-events">${s.events.slice(0, 4).map((ev) => `<li>${e(ev)}</li>`).join("")}</ul>` : ""}
+          ${Array.isArray(s.quotes) && s.quotes.length ? `<div style="display:flex;flex-direction:column;gap:3px;padding:6px 8px;border-left:2px solid #7f5fd0;background:#191624;border-radius:6px">${s.quotes.slice(0, 3).map((q) => `<div style="font-size:12px;color:#e6dcff">"${e(q.text)}"${q.by ? ` <span style="color:#9a90b8">· ${e(q.by)}${q.to ? `→${e(q.to)}` : ""}</span>` : ""}</div>`).join("")}</div>` : ""}
+          ${Array.isArray(s.recollections) && s.recollections.length ? `<div class="um-kw-row">${s.recollections.slice(0, 4).map((r) => `<span class="um-meta-chip ${r.remembers === "none" ? "secret" : ""}">${e(r.who)} · ${r.remembers === "none" ? "기억못함" : (r.remembers === "partial" ? "흐릿" : "온전")}${r.kept || r.text ? `: ${e((r.kept || r.text).slice(0, 22))}` : ""}</span>`).join("")}</div>` : ""}
           ${Array.isArray(s.keywords) && s.keywords.length ? `<div class="um-kw-row">${s.keywords.slice(0, 8).map((k) => `<span class="um-kw">#${e(k)}</span>`).join("")}</div>` : ""}
         </div>`;
     }).join("");
@@ -1238,10 +1251,29 @@
       ? `예) ${currentPersonObj.name}은(는) 매운 걸 못 먹어`
       : "예) 차유건은 소파가 아니라 ○○이야";
 
+    const conflicts = (focusPerson === "__all__" && NS.conflicts?.detectConflicts)
+      ? NS.conflicts.detectConflicts(entry.ledger.facts || [], entry.ledger.settings?.dismissedConflicts || [])
+      : [];
+    const conflictsHtml = conflicts.length
+      ? `<div class="um-alert" style="background:#312617;border-color:#8a6831;color:#ffe1a8">
+          <div style="font-weight:700;margin-bottom:6px">기억 충돌 감지 ${conflicts.length}건 (AI 호출 없음)</div>
+          ${conflicts.slice(0, 3).map((cf) => `
+            <div style="font-size:12px;line-height:1.45;padding:6px 0;border-top:1px solid rgba(255,225,168,0.16)">
+              <b>${e(cf.who)}</b> · ${e(cf.reason)}<br>
+              • ${e(cf.a.text)}<br>• ${e(cf.b.text)}
+              <div style="display:flex;gap:6px;margin-top:5px">
+                <button type="button" class="um-pill-btn" data-act="edit-fact" data-id="${e(cf.b.id)}">수정</button>
+                <button type="button" class="um-pill-btn" data-act="dismiss-conflict" data-key="${e(cf.key)}">무시</button>
+              </div>
+            </div>`).join("")}
+        </div>`
+      : "";
+
     return `
       ${peopleHtml}
       <div class="um-scroll">
         ${tipHtml}
+        ${conflictsHtml}
         ${personHeadHtml}
 
         <section class="um-sec">
@@ -1330,12 +1362,15 @@
                 <div class="um-muted">${e(p.role)} · 인물 정보 ${factCount}건${p.hidden ? " · 숨김 중" : ""}</div>
               </div>
             </div>
-            <button type="button" class="um-btn ${p.hidden ? "primary" : "danger"}" data-act="${p.hidden ? "unhide-person" : "hide-person"}" data-name="${e(p.name)}">${p.hidden ? "다시 표시" : "목록에서 빼기"}</button>
+            <div style="display:flex;gap:6px;flex-shrink:0">
+              <button type="button" class="um-btn ${p.hidden ? "primary" : ""}" data-act="${p.hidden ? "unhide-person" : "hide-person"}" data-name="${e(p.name)}">${p.hidden ? "표시" : "숨김"}</button>
+              ${p.role === "등장인물" ? `<button type="button" class="um-btn danger" data-act="del-person" data-name="${e(p.name)}">삭제</button>` : ""}
+            </div>
           </div>`;
       }).join("");
       return `<div class="um-scroll is-tab-top">
         ${backBtn}
-        <div class="um-muted">상단 인물 칩에 표시할 인물을 관리합니다. 목록에서 빼도 저장된 기억·인물 정보는 유지되며 언제든 다시 표시할 수 있어요.</div>
+        <div class="um-muted">등장인물은 <b>삭제</b>하면 해당 인물과 연결된 인물 정보도 함께 지워져 목록에서 완전히 사라집니다. (캐릭터·페르소나 본인은 기본 설정에서 불러오므로 숨김/표시만 가능합니다.)</div>
         ${rows ? `<div class="um-group">${rows}</div>` : `<div class="um-empty">표시할 인물이 없어요.</div>`}
       </div>`;
     }
@@ -1398,7 +1433,7 @@
         </label>
         <div class="um-grid2">
           <div class="um-field"><label>최근 대화 창 크기 (턴)</label><input id="umCfgWindow" type="number" min="5" max="200" value="${s.windowTurns}"></div>
-          <div class="um-field"><label>자동 정리 주기 (창 밖 N턴)</label><input id="umCfgThreshold" type="number" min="2" max="50" value="${s.foldThresholdTurns}"></div>
+          <div class="um-field"><label>자동 정리 최소 대기 (턴)</label><input id="umCfgThreshold" type="number" min="2" max="50" value="${s.foldThresholdTurns}"></div>
         </div>
         <div class="um-grid2">
           <div class="um-field">
@@ -1407,21 +1442,104 @@
           </div>
           <div class="um-field"><label>최대 회상 장면 수</label><input id="umCfgMaxRecall" type="number" min="1" max="6" value="${s.maxRecallScenes}"></div>
         </div>
+        <div class="um-field">
+          <label>회상 방식</label>
+          <select id="umCfgRecallMode">
+            <option value="fast" ${s.recallMode !== "model" ? "selected" : ""}>빠른 키워드 회상 (무료 · 지연 없음)</option>
+            <option value="model" ${s.recallMode === "model" ? "selected" : ""}>AI 목차 회상 (저렴한 모델이 직접 선택 · 실패 시 자동 폴백)</option>
+          </select>
+        </div>
+        <div class="um-info">
+          <b>기억서재 방식 적용됨</b>: 창 밖으로 나가기 전에 <b>미리 정리(lead 8개)</b>해 기억 공백을 없애고, 본문은 자르지 않고 <b>배치당 20,000자</b> 단위로 자동 분할합니다. 작은 창에서는 대기량도 자동 축소됩니다.
+        </div>
         <div class="um-row">
           <span class="um-muted">마지막 정리: ${s.lastFoldedIndex >= 0 ? `#${s.lastFoldedIndex}까지` : "없음"}</span>
-          <div style="display:flex;gap:6px">
-            <button type="button" class="um-btn" data-act="manual-fold" ${foldBusy ? "disabled" : ""}>${foldBusy ? "정리 중…" : "밀린 대화 정리"}</button>
-            <button type="button" class="um-btn primary" data-act="save-settings">저장</button>
-          </div>
+          <button type="button" class="um-btn primary" data-act="save-settings">설정 저장</button>
         </div>
+
+        <div class="um-editor">
+          <div class="um-sec-title" style="font-size:13.5px">대화 자동 연속 정리</div>
+          <div class="um-muted">이미 진행된 방의 밀린 대화를 배치(최대 20,000자)별로 끝까지 자동 정리합니다. 중간에 중지해도 완료된 곳까지 저장돼 이어서 실행됩니다.</div>
+          <div class="um-row">
+            <button type="button" class="um-btn primary" data-act="manual-fold" ${foldBusy ? "disabled" : ""}>${foldBusy ? "정리 중…" : "밀린 대화 전체 정리 (1턴~)"}</button>
+            ${foldBusy ? `<button type="button" class="um-btn danger" data-act="stop-fold">중지</button>` : ""}
+          </div>
+          <div class="um-row" style="align-items:flex-end">
+            <div class="um-field" style="flex:1">
+              <label>최근 N턴만 정리 (초반 건너뛰기)</label>
+              <input id="umFoldRecentTurns" type="number" min="5" max="2000" value="${e(recentFoldTurnsInput)}" placeholder="예: 80">
+            </div>
+            <button type="button" class="um-btn" data-act="manual-fold-recent" ${foldBusy ? "disabled" : ""}>최근 구간 정리</button>
+          </div>
+          ${statusMessage ? `<div class="um-muted" style="color:#d6c6ff">${e(statusMessage)}</div>` : ""}
+        </div>
+
         <button type="button" class="um-menu-card" data-main="preview" style="margin-top:6px">
           <div><b>프롬프트 주입 · 캐시 미리보기 열기</b><span>고정 기억 / 동적 회상 원문과 매칭 키워드 확인</span></div><span>›</span>
         </button>
       </div>`;
     }
 
+    if (manageSection === "extras") {
+      const chapters = Array.isArray(s.chapters) ? s.chapters : [];
+      const trackers = Array.isArray(s.trackers) ? s.trackers : [];
+      const places = Array.isArray(s.places) ? s.places : [];
+      const keepsakes = Array.isArray(s.keepsakes) ? s.keepsakes : [];
+      const notebook = Array.isArray(s.notebook) ? s.notebook : [];
+      const renderMiniList = (items, kind, fmt) => items.length
+        ? `<div class="um-group">${items.map((it) => `
+            <div class="um-person-chip-row">
+              <div style="min-width:0;flex:1;font-size:12.6px;color:#e8e6f0;line-height:1.45">${fmt(it)}</div>
+              <button type="button" class="um-btn danger" style="padding:4px 9px;font-size:11.5px" data-act="del-extra" data-kind="${kind}" data-id="${e(it.id)}">삭제</button>
+            </div>`).join("")}</div>`
+        : `<div class="um-muted">아직 저장된 항목이 없어요.</div>`;
+
+      return `<div class="um-scroll is-tab-top">
+        ${backBtn}
+        <div class="um-info">모든 부가 기억(트래커·장소·물건·인물 수첩)은 <b>대화 기록 맨 뒤(동적 회상)</b>에 붙어 앞쪽 프롬프트 캐시를 깨지 않습니다.</div>
+
+        <div class="um-sec">
+          <div class="um-sec-head">
+            <span class="um-sec-title" style="font-size:14px">챕터 묶기 <span class="um-sec-count">${chapters.length}</span></span>
+            <button type="button" class="um-pill-btn" data-act="build-chapters" ${foldBusy ? "disabled" : ""}>${foldBusy ? "묶는 중…" : "오래된 장면 챕터화"}</button>
+          </div>
+          ${renderMiniList(chapters, "chapters", (c) => `<b>${e(c.title)}</b> <span class="um-muted">(${(c.scene_ids || []).length}장면${c.time_label ? ` · ${e(c.time_label)}` : ""})</span><br><span class="um-muted">${e(c.summary)}</span>`)}
+        </div>
+
+        <div class="um-sec">
+          <div class="um-sec-head"><span class="um-sec-title" style="font-size:14px">트래커 (D-N / N일째) <span class="um-sec-count">${trackers.length}</span></span></div>
+          <div class="um-grid2"><input id="umExTkLabel" class="um-search-input" placeholder="이름 (예: 대본 리딩)"><input id="umExTkVal" class="um-search-input" placeholder="값 (예: D-2 / 12일째)"></div>
+          <button type="button" class="um-btn" data-act="add-extra" data-kind="trackers">＋ 트래커 추가</button>
+          ${renderMiniList(trackers, "trackers", (t) => `<b>${e(t.label)}</b> · ${e(t.value)}`)}
+        </div>
+
+        <div class="um-sec">
+          <div class="um-sec-head"><span class="um-sec-title" style="font-size:14px">장소 기억 <span class="um-sec-count">${places.length}</span></span></div>
+          <div class="um-grid2"><input id="umExPlName" class="um-search-input" placeholder="장소명"><input id="umExPlDetail" class="um-search-input" placeholder="특징·변화"></div>
+          <button type="button" class="um-btn" data-act="add-extra" data-kind="places">＋ 장소 추가</button>
+          ${renderMiniList(places, "places", (p) => `<b>${e(p.name)}</b> · ${e(p.detail)}`)}
+        </div>
+
+        <div class="um-sec">
+          <div class="um-sec-head"><span class="um-sec-title" style="font-size:14px">소중한 물건 <span class="um-sec-count">${keepsakes.length}</span></span></div>
+          <div class="um-grid2"><input id="umExKsName" class="um-search-input" placeholder="물건명 (예: 은반지)"><input id="umExKsOwner" class="um-search-input" placeholder="소유자 (선택)"></div>
+          <input id="umExKsDetail" class="um-search-input" placeholder="의미·출처">
+          <button type="button" class="um-btn" data-act="add-extra" data-kind="keepsakes">＋ 물건 추가</button>
+          ${renderMiniList(keepsakes, "keepsakes", (k) => `<b>${e(k.name)}</b>${k.owner ? ` (${e(k.owner)})` : ""} · ${e(k.detail)}`)}
+        </div>
+
+        <div class="um-sec">
+          <div class="um-sec-head"><span class="um-sec-title" style="font-size:14px">인물 수첩 <span class="um-sec-count">${notebook.length}</span></span></div>
+          <div class="um-grid2"><input id="umExNbWho" class="um-search-input" placeholder="인물명"><input id="umExNbText" class="um-search-input" placeholder="속마음·취향·다짐"></div>
+          <button type="button" class="um-btn" data-act="add-extra" data-kind="notebook">＋ 수첩 메모 추가</button>
+          ${renderMiniList(notebook, "notebook", (n) => `<b>${e(n.who)}</b> · ${e(n.text)}`)}
+        </div>
+      </div>`;
+    }
+
     // 관리 메인 메뉴 (바로 사용 모델 변경 가능!)
     const hiddenCount = Array.isArray(s.hiddenPeople) ? s.hiddenPeople.length : 0;
+    const extrasCount = (s.chapters?.length || 0) + (s.trackers?.length || 0) + (s.places?.length || 0) + (s.keepsakes?.length || 0) + (s.notebook?.length || 0);
     return `<div class="um-scroll is-tab-top">
       <div class="um-editor" style="gap:6px">
         <div class="um-field">
@@ -1433,11 +1551,14 @@
       <button type="button" class="um-menu-card" data-go="import">
         <div><b>기존 요약에서 가져오기</b><span>기존 타임라인을 붙여넣어 장면·장부로 자동 분류</span></div><span>›</span>
       </button>
+      <button type="button" class="um-menu-card" data-go="extras">
+        <div><b>챕터 · 장소 · 물건 · 트래커 · 수첩</b><span>기억서재 부가 기억 관리${extrasCount ? ` (${extrasCount}개)` : ""}</span></div><span>›</span>
+      </button>
       <button type="button" class="um-menu-card" data-go="people">
         <div><b>인물 목록 관리</b><span>상단 인물 칩 숨기기 / 다시 표시${hiddenCount ? ` (숨김 ${hiddenCount}명)` : ""}</span></div><span>›</span>
       </button>
       <button type="button" class="um-menu-card" data-go="settings">
-        <div><b>자동 정리 및 상세 설정</b><span>창 크기(${s.windowTurns}턴) · 주기(${s.foldThresholdTurns}턴)</span></div><span>›</span>
+        <div><b>자동 정리 및 상세 설정</b><span>창 크기(${s.windowTurns}턴) · 최소 대기(${s.foldThresholdTurns}턴) · ${s.recallMode === "model" ? "AI 회상" : "키워드 회상"}</span></div><span>›</span>
       </button>
       <div class="um-sec-head" style="margin-top:6px"><span class="um-sec-title" style="font-size:13.5px">직접 추가 / 보기 옵션</span></div>
       <div class="um-grid2">
@@ -1466,7 +1587,10 @@
       || (ch?.messages || []).slice().reverse().find((m) => m && m.role === "user")?.text
       || "";
     const recalled = NS.recall.fastRecall(entry.scenes || [], entry.ledger, ch?.messages || [], lastUser, s);
-    const recallText = recalled.length ? NS.core.renderRecalledMemory(recalled.map((x) => x.scene)) : "";
+    const extras = typeof NS.recall.collectRecallExtras === "function"
+      ? NS.recall.collectRecallExtras(s, ch?.messages || [], lastUser)
+      : null;
+    const recallText = NS.core.renderRecalledMemory(recalled.map((x) => x.scene), extras);
     const stableTok = estimateTokens(stableText);
     const recallTok = estimateTokens(recallText);
 
@@ -1527,6 +1651,14 @@
     const e = NS.core.escapeHtml;
     const { c, ch, persona } = getActiveCtx();
 
+    // 같은 화면 내 재렌더링(수정/체크/펼치기 등)일 때 스크롤 위치 유지
+    const renderKey = `${ch?.id || ""}::${mainView}::${manageSection}`;
+    const keepScroll = renderKey === lastRenderKey;
+    const prevScrollEl = sheet.querySelector(".um-scroll");
+    const prevPeopleEl = sheet.querySelector(".um-people-bar");
+    const savedScrollTop = keepScroll && prevScrollEl ? prevScrollEl.scrollTop : 0;
+    const savedPeopleLeft = keepScroll && prevPeopleEl ? prevPeopleEl.scrollLeft : 0;
+
     let body = "";
     if (!c || !ch) {
       body = `<div class="um-scroll"><div class="um-empty">대화방을 먼저 열어 주세요.</div></div>`;
@@ -1556,6 +1688,13 @@
       </div>
       ${body}
     `;
+    lastRenderKey = renderKey;
+    if (keepScroll) {
+      const nextScrollEl = sheet.querySelector(".um-scroll");
+      const nextPeopleEl = sheet.querySelector(".um-people-bar");
+      if (nextScrollEl) nextScrollEl.scrollTop = savedScrollTop;
+      if (nextPeopleEl) nextPeopleEl.scrollLeft = savedPeopleLeft;
+    }
     bindEvents(c, ch);
   }
 
@@ -1676,10 +1815,77 @@
           if (act === "open-manage") { mainView = "manage"; manageSection = "menu"; return renderModal(); }
           if (act === "manage-back") { manageSection = "menu"; pendingImport = null; return renderModal(); }
           if (act === "quick-add-fact") { mainView = "manage"; manageSection = "add-fact"; return renderModal(); }
+          if (act === "dismiss-conflict") {
+            const key = el.dataset.key || "";
+            if (!key) return;
+            const prev = Array.isArray(entry.ledger.settings.dismissedConflicts) ? entry.ledger.settings.dismissedConflicts : [];
+            const nextSettings = NS.config.normalizeSettings({
+              ...entry.ledger.settings,
+              dismissedConflicts: [...new Set([...prev, key])]
+            });
+            await NS.db.saveLedger(ch.id, { ...entry.ledger, settings: nextSettings });
+            return renderModal();
+          }
+          if (act === "build-chapters") {
+            foldBusy = true;
+            renderModal();
+            try {
+              const res = await NS.chapters.buildChapters({ chara: c, chatId: ch.id });
+              if (res.added > 0) showNotice(`챕터 ${res.added}개를 만들었어요.`);
+              else showNotice(`아직 묶을 오래된 장면이 부족해요 (현재 ${res.count || 0}개).`);
+            } finally {
+              foldBusy = false;
+              renderModal();
+            }
+            return;
+          }
+          if (act === "add-extra") {
+            const kind = el.dataset.kind || "";
+            const prevList = Array.isArray(entry.ledger.settings[kind]) ? [...entry.ledger.settings[kind]] : [];
+            let item = null;
+            if (kind === "trackers") {
+              const label = document.getElementById("umExTkLabel")?.value.trim() || "";
+              const value = document.getElementById("umExTkVal")?.value.trim() || "";
+              if (!label || !value) return showNotice("이름과 값을 입력해 주세요.", true);
+              item = { id: NS.core.genId("tk"), label, value, kind: "note" };
+            } else if (kind === "places") {
+              const name = document.getElementById("umExPlName")?.value.trim() || "";
+              const detail = document.getElementById("umExPlDetail")?.value.trim() || "";
+              if (!name || !detail) return showNotice("장소명과 특징을 입력해 주세요.", true);
+              item = { id: NS.core.genId("pl"), name, detail };
+            } else if (kind === "keepsakes") {
+              const name = document.getElementById("umExKsName")?.value.trim() || "";
+              const owner = document.getElementById("umExKsOwner")?.value.trim() || "";
+              const detail = document.getElementById("umExKsDetail")?.value.trim() || "";
+              if (!name && !detail) return showNotice("물건명이나 의미를 입력해 주세요.", true);
+              item = { id: NS.core.genId("ks"), name: name || detail.slice(0, 20), owner, detail };
+            } else if (kind === "notebook") {
+              const who = document.getElementById("umExNbWho")?.value.trim() || "";
+              const text = document.getElementById("umExNbText")?.value.trim() || "";
+              if (!who || !text) return showNotice("인물명과 메모 내용을 입력해 주세요.", true);
+              item = { id: NS.core.genId("nb"), who, text };
+            }
+            if (!item) return;
+            const nextSettings = NS.config.normalizeSettings({ ...entry.ledger.settings, [kind]: [...prevList, item] });
+            await NS.db.saveLedger(ch.id, { ...entry.ledger, settings: nextSettings });
+            showNotice("추가했어요.");
+            return renderModal();
+          }
+          if (act === "del-extra") {
+            const kind = el.dataset.kind || "";
+            const prevList = Array.isArray(entry.ledger.settings[kind]) ? entry.ledger.settings[kind] : [];
+            const nextSettings = NS.config.normalizeSettings({
+              ...entry.ledger.settings,
+              [kind]: prevList.filter((x) => String(x.id) !== String(id))
+            });
+            await NS.db.saveLedger(ch.id, { ...entry.ledger, settings: nextSettings });
+            showNotice("삭제했어요.");
+            return renderModal();
+          }
           if (act === "hide-person") {
             const pName = el.dataset.name || "";
             if (!pName) return;
-            return confirmAction(`"${pName}"을(를) 상단 인물 목록에서 뺄까요?\n(저장된 기억은 유지되며 [관리 → 인물 목록 관리]에서 언제든 다시 표시할 수 있어요.)`, async () => {
+            return confirmAction(`"${pName}"을(를) 상단 인물 목록에서 숨길까요?\n(저장된 기억은 유지되며 [관리 → 인물 목록 관리]에서 다시 표시할 수 있어요.)`, async () => {
               const prevHidden = Array.isArray(entry.ledger.settings.hiddenPeople) ? entry.ledger.settings.hiddenPeople : [];
               const nextSettings = NS.config.normalizeSettings({
                 ...entry.ledger.settings,
@@ -1687,9 +1893,27 @@
               });
               await NS.db.saveLedger(ch.id, { ...entry.ledger, settings: nextSettings });
               if (focusPerson === pName) focusPerson = "__all__";
-              showNotice(`"${pName}"을(를) 목록에서 뺐어요.`);
+              showNotice(`"${pName}"을(를) 숨겼어요.`);
               renderModal();
             }, false);
+          }
+          if (act === "del-person") {
+            const pName = el.dataset.name || "";
+            if (!pName) return;
+            const relatedFacts = (entry.ledger.facts || []).filter((f) => String(f.who || "").trim() === pName);
+            const msg = `"${pName}" 인물을 목록에서 완전히 삭제할까요?\n연결된 인물 정보 ${relatedFacts.length}건이 함께 삭제되며 되돌릴 수 없어요.`;
+            return confirmAction(msg, async () => {
+              const nextFacts = (entry.ledger.facts || []).filter((f) => String(f.who || "").trim() !== pName);
+              const prevHidden = Array.isArray(entry.ledger.settings.hiddenPeople) ? entry.ledger.settings.hiddenPeople : [];
+              const nextSettings = NS.config.normalizeSettings({
+                ...entry.ledger.settings,
+                hiddenPeople: prevHidden.filter((x) => x !== pName)
+              });
+              await NS.db.saveLedger(ch.id, { ...entry.ledger, facts: nextFacts, settings: nextSettings });
+              if (focusPerson === pName) focusPerson = "__all__";
+              showNotice(`"${pName}" 인물과 관련 정보 ${relatedFacts.length}건을 삭제했어요.`);
+              renderModal();
+            }, true);
           }
           if (act === "unhide-person") {
             const pName = el.dataset.name || "";
@@ -1788,6 +2012,25 @@
             const prev = id ? entry.scenes.find((x) => x.scene_id === id) : null;
             const events = String(document.getElementById("umEdSceneEvents")?.value || "")
               .split(/\r?\n/).map((v) => v.trim()).filter(Boolean);
+            const quotes = String(document.getElementById("umEdSceneQuotes")?.value || "")
+              .split(/\r?\n/).map((line) => {
+                const trimmed = line.trim();
+                if (!trimmed) return null;
+                const parts = trimmed.split("|");
+                if (parts.length >= 3) return { by: parts[0].trim(), to: parts[1].trim(), text: parts.slice(2).join("|").trim() };
+                if (parts.length === 2) return { by: parts[0].trim(), to: "", text: parts[1].trim() };
+                return { by: "", to: "", text: trimmed };
+              }).filter((q) => q && q.text);
+            const recollections = String(document.getElementById("umEdSceneRecols")?.value || "")
+              .split(/\r?\n/).map((line) => {
+                const trimmed = line.trim();
+                if (!trimmed) return null;
+                const parts = trimmed.split("|");
+                const who = (parts[0] || "").trim();
+                const rem = ["full", "partial", "none"].includes((parts[1] || "").trim()) ? parts[1].trim() : "full";
+                const txt = parts.slice(2).join("|").trim();
+                return who ? { who, remembers: rem, text: rem === "partial" ? "" : txt, kept: rem === "partial" ? txt : "" } : null;
+              }).filter(Boolean);
             const keywords = String(document.getElementById("umEdSceneKeywords")?.value || "")
               .split(/[,，]+/).map((v) => v.trim()).filter(Boolean);
             const sc = NS.core.normalizeScene({
@@ -1797,6 +2040,8 @@
               place: document.getElementById("umEdScenePlace")?.value.trim() || "",
               summary,
               events,
+              quotes,
+              recollections,
               keywords,
               start_index: prev?.start_index ?? null,
               end_index: prev?.end_index ?? null,
@@ -1897,20 +2142,48 @@
               windowTurns: Number(document.getElementById("umCfgWindow")?.value),
               foldThresholdTurns: Number(document.getElementById("umCfgThreshold")?.value),
               maxRecallScenes: Number(document.getElementById("umCfgMaxRecall")?.value),
+              recallMode: document.getElementById("umCfgRecallMode")?.value === "model" ? "model" : "fast",
               modelId: document.getElementById("umCfgModel")?.value || ""
             });
             await NS.db.saveLedger(ch.id, { ...entry.ledger, settings: nextSettings });
             showNotice("설정을 저장했어요.");
             return renderModal();
           }
-          if (act === "manual-fold") {
+          if (act === "stop-fold") {
+            NS.fold.requestStopFold?.(ch.id);
+            statusMessage = "현재 배치가 끝나는 대로 중지할게요…";
+            return renderModal();
+          }
+          if (act === "manual-fold" || act === "manual-fold-recent") {
+            const rawRecent = document.getElementById("umFoldRecentTurns")?.value?.trim() || "";
+            if (rawRecent) recentFoldTurnsInput = rawRecent;
+            const recentTurns = act === "manual-fold-recent" ? Math.max(1, Number(rawRecent) || 0) : null;
+            if (act === "manual-fold-recent" && !recentTurns) {
+              return showNotice("정리할 최근 턴 수를 입력해 주세요.", true);
+            }
             foldBusy = true;
+            statusMessage = recentTurns
+              ? `최근 ${recentTurns}턴 구간 연속 정리 시작…`
+              : "밀린 대화 연속 정리 시작…";
             renderModal();
             try {
-              const res = await NS.fold.runFoldIfNeeded(c, ch, { manual: true });
-              if (res.ran) showNotice(`장면 ${res.scenesAdded}개 정리 완료 (남은 대기 ${res.remaining}개)`);
-              else if (res.reason === "within_window") showNotice(`아직 창 크기(${entry.ledger.settings.windowTurns}턴) 안쪽 대화만 있어요.`);
-              else if (res.reason === "nothing_pending") showNotice("창 밖 대화는 이미 모두 정리됐어요.");
+              const res = await NS.fold.runFoldAll(c, ch, {
+                recentTurns,
+                onStatus: (m) => { statusMessage = m; renderModal(); }
+              });
+              if (res.ran) {
+                const tail = res.stopped ? " (중지됨 · 저장 완료)" : "";
+                statusMessage = `완료: ${res.batches}배치 · 장면 +${res.scenesAdded} · 대화 ${res.foldedCount}개${tail}`;
+                showNotice(statusMessage);
+              } else if (res.reason === "within_window") {
+                statusMessage = `아직 창 크기(${entry.ledger.settings.windowTurns}턴) 안쪽 대화만 있어요.`;
+                showNotice(statusMessage);
+              } else if (res.reason === "nothing_pending") {
+                statusMessage = "정리할 밀린 대화가 없어요.";
+                showNotice(statusMessage);
+              } else {
+                statusMessage = "";
+              }
             } finally {
               foldBusy = false;
               renderModal();

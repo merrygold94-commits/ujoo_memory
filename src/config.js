@@ -16,10 +16,17 @@
     enabled: true,          // 이 채팅방에서 우주서재 사용
     windowTurns: 30,        // 최근 대화 창 크기 (턴 기준: 1턴 = 유저+AI 2메시지)
     foldThresholdTurns: 8,  // 창 밖에 이만큼(턴) 쌓이면 백그라운드 장면 접기 실행
-    maxRecallScenes: 3,     // fastRecall로 한 턴에 떠올릴 최대 장면 수
+    maxRecallScenes: 3,     // 한 턴에 떠올릴 최대 장면 수
     minRecallScore: 2.6,    // fastRecall 최소 매칭 점수
+    recallMode: "fast",     // "fast" (키워드 무료) | "model" (AI 목차 선택)
     modelId: "",            // 장면 접기·요약 분류에 사용할 db.connections[].id
     hiddenPeople: [],       // 상단 인물 목록에서 숨긴 이름들
+    chapters: [],           // 오래된 장면을 묶은 챕터 목록
+    places: [],             // 장소 기억
+    keepsakes: [],          // 소중한 물건
+    trackers: [],           // 날짜·주기 트래커 (D-N, N일째)
+    notebook: [],           // 인물 수첩
+    dismissedConflicts: [], // 무시한 기억 충돌 키
     lastFoldedIndex: -1,    // 마지막으로 장면 접기 완료된 msg_index
     lastFoldedMsgId: "",    // 마지막으로 장면 접기 완료된 message_id
     lastFoldedAt: 0
@@ -29,6 +36,10 @@
     ledger: "user_memory_ledger",
     scenes: "user_memory_scenes"
   };
+
+  function cleanList(raw, fn, max = 100) {
+    return (Array.isArray(raw) ? raw : []).map(fn).filter(Boolean).slice(0, max);
+  }
 
   function normalizeSettings(raw) {
     const s = raw && typeof raw === "object" ? raw : {};
@@ -40,9 +51,68 @@
       minRecallScore: Number.isFinite(Number(s.minRecallScore)) && Number(s.minRecallScore) > 0
         ? Number(s.minRecallScore)
         : DEFAULT_SETTINGS.minRecallScore,
+      recallMode: s.recallMode === "model" ? "model" : "fast",
       modelId: String(s.modelId || ""),
       hiddenPeople: Array.isArray(s.hiddenPeople)
         ? [...new Set(s.hiddenPeople.map((v) => String(v || "").trim()).filter(Boolean))]
+        : [],
+      chapters: cleanList(s.chapters, (c) => {
+        if (!c || typeof c !== "object") return null;
+        const title = String(c.title || "").trim().slice(0, 80);
+        const scene_ids = Array.isArray(c.scene_ids) ? [...new Set(c.scene_ids.map(String).filter(Boolean))] : [];
+        if (!title || !scene_ids.length) return null;
+        return {
+          id: String(c.id || `ch_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`),
+          title,
+          time_label: String(c.time_label || "").trim().slice(0, 80),
+          summary: String(c.summary || "").trim().slice(0, 400),
+          scene_ids
+        };
+      }, 60),
+      places: cleanList(s.places, (p) => {
+        if (!p || typeof p !== "object") return null;
+        const name = String(p.name || "").trim().slice(0, 60);
+        const detail = String(p.detail || "").trim().slice(0, 240);
+        if (!name || !detail) return null;
+        return { id: String(p.id || `pl_${Math.random().toString(36).slice(2, 8)}`), name, detail };
+      }, 80),
+      keepsakes: cleanList(s.keepsakes, (k) => {
+        if (!k || typeof k !== "object") return null;
+        const name = String(k.name || "").trim().slice(0, 60);
+        const detail = String(k.detail || "").trim().slice(0, 240);
+        if (!name && !detail) return null;
+        return {
+          id: String(k.id || `ks_${Math.random().toString(36).slice(2, 8)}`),
+          name: name || detail.slice(0, 20),
+          owner: String(k.owner || "").trim().slice(0, 40),
+          detail
+        };
+      }, 80),
+      trackers: cleanList(s.trackers, (t) => {
+        if (!t || typeof t !== "object") return null;
+        const label = String(t.label || "").trim().slice(0, 60);
+        const value = String(t.value || "").trim().slice(0, 60);
+        if (!label || !value) return null;
+        return {
+          id: String(t.id || `tk_${Math.random().toString(36).slice(2, 8)}`),
+          label,
+          value,
+          kind: ["dday", "since", "cycle", "note"].includes(t.kind) ? t.kind : "note"
+        };
+      }, 40),
+      notebook: cleanList(s.notebook, (n) => {
+        if (!n || typeof n !== "object") return null;
+        const who = String(n.who || "").trim().slice(0, 40);
+        const text = String(n.text || "").trim().slice(0, 260);
+        if (!who || !text) return null;
+        return {
+          id: String(n.id || `nb_${Math.random().toString(36).slice(2, 8)}`),
+          who,
+          text
+        };
+      }, 100),
+      dismissedConflicts: Array.isArray(s.dismissedConflicts)
+        ? [...new Set(s.dismissedConflicts.map(String).filter(Boolean))].slice(-200)
         : [],
       lastFoldedIndex: Number.isFinite(Number(s.lastFoldedIndex)) ? Number(s.lastFoldedIndex) : -1,
       lastFoldedMsgId: String(s.lastFoldedMsgId || ""),
