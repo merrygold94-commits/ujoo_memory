@@ -43,7 +43,7 @@ OOC나 메타 대화((OOC: ...), [OOC: ...])는 무시해.
   ],
   "place_notes": [{ "name": "장소명", "detail": "특징·변화 초압축 (선택)" }],
   "keepsakes": [{ "name": "소중한 물건", "owner": "소유자", "detail": "의미·출처 초압축 (선택)" }],
-  "trackers": [{ "label": "기념일·일정명", "value": "예: D-3 / 12일째", "kind": "dday | since | cycle | note" }],
+  "trackers": [{ "label": "기념일·일정명", "value": "예: D-3 / 12일째", "date": "정확한 작중 날짜 (예: 2025-06-21, 모르면 빈문자열)", "kind": "dday | since | cycle | note" }],
   "notebook": [{ "who": "인물명", "text": "새로 알게 된 취향·속마음·다짐 한 줄 (선택)" }]
 }
 
@@ -145,7 +145,7 @@ OOC나 메타 대화((OOC: ...), [OOC: ...])는 무시해.
     const nextTrackers = mergeByKey(
       prevSettings.trackers, parsed?.trackers,
       (x) => String(x.label || "").toLowerCase().trim(),
-      (r) => r?.label && r?.value ? { id: genId("tk"), label: String(r.label).trim(), value: String(r.value).trim(), kind: ["dday", "since", "cycle", "note"].includes(r.kind) ? r.kind : "note" } : null
+      (r) => r?.label && r?.value ? { id: genId("tk"), label: String(r.label).trim(), value: String(r.value).trim(), date: String(r.date || "").trim(), kind: ["dday", "since", "cycle", "note"].includes(r.kind) ? r.kind : "note" } : null
     );
     const nextNotebook = mergeByKey(
       prevSettings.notebook, parsed?.notebook,

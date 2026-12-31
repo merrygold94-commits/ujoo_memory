@@ -84,7 +84,13 @@
       return out;
     }
 
-    const stable = NS.core.renderStableMemory(entry.ledger);
+    const activePersona = (typeof window.__ujooActivePersonaV52 === "function" && chara && ch)
+      ? window.__ujooActivePersonaV52(chara, ch)
+      : null;
+    const stable = NS.core.renderStableMemory(entry.ledger, {
+      charName: chara?.name || "",
+      personaName: activePersona?.name || ""
+    });
     const msgs = Array.isArray(ch.messages) ? ch.messages : [];
     const mode = entry.ledger?.settings?.recallMode || "fast";
     const rKey = `${ch.id}::${mode}::${String(currentText || "").slice(0, 200)}::${entry.scenes.length}`;
@@ -94,6 +100,7 @@
     const extras = typeof NS.recall.collectRecallExtras === "function"
       ? NS.recall.collectRecallExtras(entry.ledger.settings, msgs, currentText)
       : null;
+    if (extras) extras.orderOpts = { charName: chara?.name || "", personaName: activePersona?.name || "" };
     const recall = NS.core.renderRecalledMemory(recalledList.map((x) => x.scene), extras);
 
     return {

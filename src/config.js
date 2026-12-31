@@ -101,6 +101,7 @@
           id: String(t.id || `tk_${Math.random().toString(36).slice(2, 8)}`),
           label,
           value,
+          date: String(t.date || "").trim().slice(0, 40),
           kind: ["dday", "since", "cycle", "note"].includes(t.kind) ? t.kind : "note"
         };
       }, 40),

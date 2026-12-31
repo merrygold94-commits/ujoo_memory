@@ -153,8 +153,30 @@
     emotion: "감정"
   };
 
-  /** 고정 기억 (history 앞 주입 → 종류별 묶음 + 토큰 절약 압축 형식) */
-  function renderStableMemory(ledger) {
+  function groupFactsByPerson(facts, orderOpts = null) {
+    const list = (Array.isArray(facts) ? facts : []).filter((f) => f && f.text);
+    const map = new Map();
+    for (const f of list) {
+      const key = String(f.who || "").trim() || "__etc__";
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(f);
+    }
+    const charName = String(orderOpts?.charName || "").trim();
+    const personaName = String(orderOpts?.personaName || "").trim();
+    const priority = [];
+    if (charName && map.has(charName)) priority.push(charName);
+    if (personaName && personaName !== charName && map.has(personaName)) priority.push(personaName);
+    const others = [...map.keys()].filter((k) => k !== "__etc__" && !priority.includes(k));
+    const keys = [...priority, ...others, ...(map.has("__etc__") ? ["__etc__"] : [])];
+    return keys.map((k) => ({
+      key: k,
+      label: k === "__etc__" ? "공통" : k,
+      items: map.get(k)
+    }));
+  }
+
+  /** 고정 기억 (history 앞 주입 → 종류별·인물별 묶음 + 토큰 절약 압축 형식) */
+  function renderStableMemory(ledger, orderOpts = null) {
     if (!ledger || ledger.settings?.enabled === false) return "";
     const openThreads = (Array.isArray(ledger.threads) ? ledger.threads : []).filter((t) => t && t.status !== "resolved" && (t.title || t.detail));
     const facts = (Array.isArray(ledger.facts) ? ledger.facts : []).filter((f) => f && f.text);
@@ -185,8 +207,11 @@
     if (facts.length) {
       if (lines.length) lines.push("");
       lines.push("[핵심사실]");
-      for (const f of facts) {
-        lines.push(`- ${f.who ? `${f.who}: ` : ""}${f.text}`);
+      for (const grp of groupFactsByPerson(facts, orderOpts)) {
+        lines.push(grp.label);
+        for (const f of grp.items) {
+          lines.push(`- ${f.text}`);
+        }
       }
     }
     return lines.join("\n");
@@ -223,16 +248,18 @@
     }
     if (extras && typeof extras === "object") {
       if (Array.isArray(extras.trackers) && extras.trackers.length) {
-        sections.push(`[트래커]\n${extras.trackers.map((t) => `- ${t.label}: ${t.value}`).join("\n")}`);
+        sections.push(`[트래커]\n${extras.trackers.map((t) => `- ${t.label}: ${t.value}${t.date ? ` (${t.date})` : ""}`).join("\n")}`);
       }
       if (Array.isArray(extras.places) && extras.places.length) {
         sections.push(`[관련 장소]\n${extras.places.map((p) => `- ${p.name}: ${p.detail}`).join("\n")}`);
       }
       if (Array.isArray(extras.keepsakes) && extras.keepsakes.length) {
-        sections.push(`[관련 물건]\n${extras.keepsakes.map((k) => `- ${k.name}${k.owner ? `(${k.owner})` : ""}: ${k.detail}`).join("\n")}`);
+        const kGroups = groupFactsByPerson(extras.keepsakes.map((k) => ({ who: k.owner || "", text: `${k.name}: ${k.detail}` })), extras.orderOpts || null);
+        sections.push(`[관련 물건]\n${kGroups.map((g) => `${g.label}\n${g.items.map((x) => `- ${x.text}`).join("\n")}`).join("\n")}`);
       }
       if (Array.isArray(extras.notebook) && extras.notebook.length) {
-        sections.push(`[인물 수첩]\n${extras.notebook.map((n) => `- ${n.who}: ${n.text}`).join("\n")}`);
+        const nGroups = groupFactsByPerson(extras.notebook.map((n) => ({ who: n.who || "", text: n.text })), extras.orderOpts || null);
+        sections.push(`[인물 수첩]\n${nGroups.map((g) => `${g.label}\n${g.items.map((x) => `- ${x.text}`).join("\n")}`).join("\n")}`);
       }
     }
     return sections.join("\n\n").trim();
@@ -439,6 +466,7 @@
     genId,
     escapeHtml,
     THREAD_GROUP_ORDER,
+    groupFactsByPerson,
     normalizeThread,
     normalizeFact,
     normalizeQuote,
