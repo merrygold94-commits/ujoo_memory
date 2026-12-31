@@ -11,7 +11,8 @@
   const BTN_ID = "ujoo-mem-btn";
   const OVERLAY_ID = "ujoo-mem-overlay";
 
-  let mainView = "memory";       // memory | notes | settings
+  let mainView = "memory";       // memory | notes | preview | settings
+  let notePopupKind = "";        // "" | "trackers" | "places" | "keepsakes" | "notebook"
   let focusPerson = "__all__";   // "__all__" | name
   let onlyRecalled = false;
   let expandThreads = false;
@@ -137,28 +138,45 @@
         word-break: keep-all;
       }
 
-      /* 상단 탭바 */
+      /* 상단 탭바 (3열 그리드: 왼쪽 토글 / 가운데 4탭 / 오른쪽 닫기 — 완벽 수직 중앙 정렬) */
+      :where(#ujoo-mem-sheet) button {
+        font-family: inherit;
+        box-sizing: border-box;
+        -webkit-appearance: none;
+        appearance: none;
+        margin: 0;
+      }
       .um-topbar {
-        position: relative;
-        display: flex;
+        display: grid;
+        grid-template-columns: 44px minmax(0, 1fr) 44px;
         align-items: center;
-        justify-content: center;
-        padding: 12px 16px 0;
+        height: 50px;
+        padding: 0 12px;
         border-bottom: 1px solid #24242c;
         flex-shrink: 0;
+        box-sizing: border-box;
       }
       .um-top-tabs {
         display: flex;
-        gap: 28px;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        height: 100%;
       }
       .um-top-tab {
         position: relative;
-        border: none;
-        background: transparent;
+        height: 100%;
+        border: none !important;
+        background: transparent !important;
+        box-shadow: none !important;
         color: #8b8b98;
-        font-size: 14.5px;
+        font-size: 13.8px;
         font-weight: 600;
-        padding: 6px 4px 12px;
+        padding: 0 3px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        white-space: nowrap;
         cursor: pointer;
       }
       .um-top-tab.active {
@@ -167,25 +185,31 @@
       .um-top-tab.active::after {
         content: "";
         position: absolute;
-        left: -6px;
-        right: -6px;
-        bottom: -1px;
+        left: -4px;
+        right: -4px;
+        bottom: 0;
         height: 2px;
         border-radius: 2px;
         background: #ffffff;
       }
       .um-master-toggle {
-        position: absolute;
-        top: 10px;
-        left: 12px;
-        display: inline-flex;
+        justify-self: start;
+        display: inline-flex !important;
         align-items: center;
-        gap: 5px;
+        justify-content: flex-start;
+        height: 32px;
+        width: 40px;
+        padding: 0 !important;
+        border: none !important;
+        background: transparent !important;
+        box-shadow: none !important;
+        outline: none;
         cursor: pointer;
         user-select: none;
       }
       .um-switch {
         position: relative;
+        display: block;
         width: 36px;
         height: 20px;
         border-radius: 999px;
@@ -193,6 +217,7 @@
         border: 1px solid #484857;
         transition: background 0.16s ease, border-color 0.16s ease;
         flex-shrink: 0;
+        box-sizing: border-box;
       }
       .um-switch::after {
         content: "";
@@ -233,20 +258,61 @@
         user-select: none;
       }
       .um-close-x {
-        position: absolute;
-        top: 8px;
-        right: 12px;
+        justify-self: end;
         width: 32px;
         height: 32px;
+        padding: 0 !important;
         border-radius: 50%;
-        border: 1px solid #2e2e38;
-        background: #1f1f27;
-        color: #d6d6e0;
+        border: 1px solid #2e2e38 !important;
+        background: #1f1f27 !important;
+        color: #d6d6e0 !important;
         font-size: 15px;
+        line-height: 1;
         display: inline-flex;
         align-items: center;
         justify-content: center;
         cursor: pointer;
+      }
+      /* 수첩 독립 스크롤 목록 & 추가 팝업 */
+      .um-note-scroll {
+        max-height: 190px;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        border-radius: 16px;
+      }
+      .um-note-popup-bg {
+        position: absolute;
+        inset: 0;
+        z-index: 30;
+        background: rgba(8, 8, 13, 0.72);
+        backdrop-filter: blur(4px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+        box-sizing: border-box;
+      }
+      .um-note-popup {
+        width: 100%;
+        max-width: 380px;
+        background: #1b1a23;
+        border: 1px solid #353344;
+        border-radius: 18px;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        box-shadow: 0 18px 44px rgba(0, 0, 0, 0.6);
+      }
+      .um-note-popup h4 {
+        margin: 0 0 2px;
+        font-size: 15px;
+        font-weight: 700;
+        color: #f4f3f9;
+      }
+      @media (max-width: 380px) {
+        .um-top-tabs { gap: 12px; }
+        .um-top-tab { font-size: 13px; }
       }
 
       /* 인물 아바타 칩 행 */
@@ -401,40 +467,59 @@
         align-items: center;
         justify-content: space-between;
         gap: 8px;
+        min-height: 28px;
         padding: 0 2px;
+        flex-wrap: nowrap;
       }
       .um-sec-title {
-        font-size: 15px;
+        font-size: 14.5px;
         font-weight: 700;
         color: #f4f4f8;
-        display: flex;
+        display: inline-flex;
         align-items: center;
-        gap: 6px;
+        gap: 5px;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+      .um-sec-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        flex-shrink: 0;
+        flex-wrap: nowrap;
       }
       .um-sec-count {
-        font-size: 12.5px;
-        font-weight: 500;
-        color: #8d8d9b;
-      }
-      .um-sec-hint {
-        font-size: 11.5px;
-        color: #8a8a98;
-      }
-      .um-pill-btn {
-        border: 1px solid #353540;
-        background: #23232b;
-        color: #d7d7e2;
-        border-radius: 999px;
-        padding: 5px 11px;
-        font-size: 11.5px;
+        font-size: 12px;
         font-weight: 600;
-        cursor: pointer;
+        color: #8d8d9b;
         white-space: nowrap;
       }
+      .um-sec-hint {
+        font-size: 11.2px;
+        color: #8a8a98;
+        white-space: nowrap;
+      }
+      .um-pill-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 26px;
+        border: 1px solid #353540 !important;
+        background: #23232b !important;
+        color: #d7d7e2 !important;
+        border-radius: 999px;
+        padding: 0 10px !important;
+        font-size: 11.2px;
+        font-weight: 600;
+        line-height: 1;
+        cursor: pointer;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
       .um-pill-btn.active {
-        background: #3b2c59;
-        border-color: #8f6ad4;
-        color: #f1eaff;
+        background: #3b2c59 !important;
+        border-color: #8f6ad4 !important;
+        color: #f1eaff !important;
       }
 
       /* 그룹 카드 (유니챗 스타일) */
@@ -1349,10 +1434,10 @@
         <section class="um-sec">
           <div class="um-sec-head">
             <span class="um-sec-title">진행 중인 일 <span class="um-sec-count">${threads.length}</span></span>
-            <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
-              <button type="button" class="um-pill-btn ${showResolved ? "active" : ""}" data-act="toggle-resolved">${showResolved ? "해결됨 표시" : "해결됨"}</button>
+            <div class="um-sec-actions">
+              <button type="button" class="um-pill-btn ${showResolved ? "active" : ""}" data-act="toggle-resolved">${showResolved ? "해결됨 숨김" : "해결됨"}</button>
               ${(hiddenThreadsCount > 0 || (expandThreads && nonEmptyGroups.some((g) => g.items.length > perGroupCap)))
-                ? `<button type="button" class="um-pill-btn" data-act="expand-threads">${expandThreads ? "접기" : `${hiddenThreadsCount}개 더`}</button>`
+                ? `<button type="button" class="um-pill-btn" data-act="expand-threads">${expandThreads ? "접기" : `+${hiddenThreadsCount}개`}</button>`
                 : ""}
               <button type="button" class="um-pill-btn" data-act="inline-add-thread">＋ 추가</button>
             </div>
@@ -1366,9 +1451,9 @@
         <section class="um-sec">
           <div class="um-sec-head">
             <span class="um-sec-title">인물 정보 <span class="um-sec-count">${facts.length}</span></span>
-            <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+            <div class="um-sec-actions">
               ${(hiddenFactsCount > 0 || (expandFacts && factGroups.some((g) => g.items.length > factPerGroupCap)))
-                ? `<button type="button" class="um-pill-btn" data-act="expand-facts">${expandFacts ? "접기" : `${hiddenFactsCount}개 더`}</button>`
+                ? `<button type="button" class="um-pill-btn" data-act="expand-facts">${expandFacts ? "접기" : `+${hiddenFactsCount}개`}</button>`
                 : ""}
               <button type="button" class="um-pill-btn" data-act="inline-add-fact">＋ 추가</button>
             </div>
@@ -1382,7 +1467,7 @@
         <section class="um-sec">
           <div class="um-sec-head">
             <span class="um-sec-title">${e(scenesHeading)} <span class="um-sec-count">${filteredScenes.length}</span></span>
-            <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center">
+            <div class="um-sec-actions">
               <button type="button" class="um-pill-btn ${onlyRecalled ? "active" : ""}" data-act="toggle-recalled">떠오름 ${recalledInView}</button>
               <button type="button" class="um-pill-btn" data-act="inline-add-scene">＋ 추가</button>
             </div>
@@ -1427,17 +1512,17 @@
     const orderOpts = { charName: c?.name || "", personaName: persona?.name || "" };
 
     const renderMiniList = (items, kind, fmt) => items.length
-      ? `<div class="um-group">${items.map((it) => `
+      ? `<div class="um-note-scroll"><div class="um-group">${items.map((it) => `
           <div class="um-person-chip-row">
             <div style="min-width:0;flex:1;font-size:12.6px;color:#e8e6f0;line-height:1.45">${fmt(it)}</div>
             <button type="button" class="um-btn danger" style="padding:4px 9px;font-size:11.5px" data-act="del-extra" data-kind="${kind}" data-id="${e(it.id)}">삭제</button>
-          </div>`).join("")}</div>`
-      : `<div class="um-muted">아직 저장된 항목이 없어요.</div>`;
+          </div>`).join("")}</div></div>`
+      : `<div class="um-empty" style="padding:14px 12px">아직 저장된 항목이 없어요.</div>`;
 
     const renderGroupedExtras = (items, kind, mapItem) => {
-      if (!items.length) return `<div class="um-muted">아직 저장된 항목이 없어요.</div>`;
+      if (!items.length) return `<div class="um-empty" style="padding:14px 12px">아직 저장된 항목이 없어요.</div>`;
       const groups = NS.core.groupFactsByPerson(items.map(mapItem), orderOpts);
-      return `<div class="um-thread-groups">${groups.map((g) => `
+      return `<div class="um-note-scroll"><div class="um-thread-groups">${groups.map((g) => `
         <div class="um-group">
           <div class="um-subsec-head">
             <span class="um-subsec-title">${e(g.label)}</span>
@@ -1448,8 +1533,43 @@
               <div style="min-width:0;flex:1;font-size:12.6px;color:#e8e6f0;line-height:1.45">- ${e(it.text)}</div>
               <button type="button" class="um-btn danger" style="padding:4px 9px;font-size:11.5px" data-act="del-extra" data-kind="${kind}" data-id="${e(it.id)}">삭제</button>
             </div>`).join("")}
-        </div>`).join("")}</div>`;
+        </div>`).join("")}</div></div>`;
     };
+
+    const popupTitleMap = {
+      trackers: "트래커 추가",
+      places: "장소 기억 추가",
+      keepsakes: "소중한 물건 추가",
+      notebook: "인물 수첩 메모 추가"
+    };
+    const popupFields = notePopupKind === "trackers"
+      ? `<div class="um-field"><label>이름</label><input id="umExTkLabel" placeholder="예: 대본 리딩"></div>
+         <div class="um-field"><label>값</label><input id="umExTkVal" placeholder="예: D-2 / 12일째"></div>
+         <div class="um-field"><label>정확한 날짜 (선택)</label><input id="umExTkDate" placeholder="예: 2025년 6월 21일 / 2025-06-21"></div>`
+      : notePopupKind === "places"
+        ? `<div class="um-field"><label>장소명</label><input id="umExPlName" placeholder="예: 제작사 본사 7층"></div>
+           <div class="um-field"><label>특징 · 변화</label><textarea id="umExPlDetail" style="min-height:70px" placeholder="장소에 대한 기억이나 변화"></textarea></div>`
+        : notePopupKind === "keepsakes"
+          ? `<div class="um-field"><label>소유자 (인물명)</label><input id="umExKsOwner" placeholder="예: 이도하"></div>
+             <div class="um-field"><label>물건명</label><input id="umExKsName" placeholder="예: 은반지"></div>
+             <div class="um-field"><label>의미 · 출처</label><textarea id="umExKsDetail" style="min-height:66px" placeholder="어떤 의미가 담긴 물건인지"></textarea></div>`
+          : notePopupKind === "notebook"
+            ? `<div class="um-field"><label>인물명</label><input id="umExNbWho" placeholder="예: 이도하"></div>
+               <div class="um-field"><label>메모</label><textarea id="umExNbText" style="min-height:70px" placeholder="속마음 · 취향 · 다짐"></textarea></div>`
+            : "";
+
+    const popupHtml = notePopupKind
+      ? `<div class="um-note-popup-bg" data-act="close-note-popup">
+           <div class="um-note-popup" onclick="event.stopPropagation()">
+             <h4>${e(popupTitleMap[notePopupKind] || "추가")}</h4>
+             ${popupFields}
+             <div class="um-row" style="justify-content:flex-end;margin-top:4px">
+               <button type="button" class="um-btn" data-act="close-note-popup">취소</button>
+               <button type="button" class="um-btn primary" data-act="add-extra" data-kind="${e(notePopupKind)}">저장</button>
+             </div>
+           </div>
+         </div>`
+      : "";
 
     return `<div class="um-scroll is-tab-top">
       <div class="um-info">트래커·장소·물건·인물 수첩은 <b>대화 기록 맨 뒤(동적 회상)</b>에 붙어 앞쪽 캐시를 깨지 않습니다.</div>
@@ -1457,61 +1577,45 @@
       <section class="um-sec">
         <div class="um-sec-head">
           <span class="um-sec-title">챕터 <span class="um-sec-count">${chapters.length}</span></span>
-          <button type="button" class="um-pill-btn" data-act="build-chapters" ${foldBusy ? "disabled" : ""}>${foldBusy ? "묶는 중…" : "오래된 장면 챕터화"}</button>
+          <div class="um-sec-actions">
+            <button type="button" class="um-pill-btn" data-act="build-chapters" ${foldBusy ? "disabled" : ""}>${foldBusy ? "묶는 중…" : "장면 챕터화"}</button>
+          </div>
         </div>
         ${renderMiniList(chapters, "chapters", (cp) => `<b>${e(cp.title)}</b> <span class="um-muted">(${(cp.scene_ids || []).length}장면${cp.time_label ? ` · ${e(cp.time_label)}` : ""})</span><br><span class="um-muted">${e(cp.summary)}</span>`)}
       </section>
 
       <section class="um-sec">
-        <div class="um-sec-head"><span class="um-sec-title">트래커 <span class="um-sec-count">${trackers.length}</span></span></div>
-        <div class="um-editor">
-          <div class="um-grid2">
-            <input id="umExTkLabel" class="um-search-input" placeholder="이름 (예: 대본 리딩)">
-            <input id="umExTkVal" class="um-search-input" placeholder="값 (예: D-2 / 12일째)">
-          </div>
-          <input id="umExTkDate" class="um-search-input" placeholder="정확한 날짜 (예: 2025년 6월 21일 / 2025-06-21)">
-          <button type="button" class="um-btn primary" data-act="add-extra" data-kind="trackers">＋ 트래커 추가</button>
+        <div class="um-sec-head">
+          <span class="um-sec-title">트래커 <span class="um-sec-count">${trackers.length}</span></span>
+          <div class="um-sec-actions"><button type="button" class="um-pill-btn" data-act="open-note-popup" data-kind="trackers">＋ 추가</button></div>
         </div>
         ${renderMiniList(trackers, "trackers", (t) => `<b>${e(t.label)}</b> · ${e(t.value)}${t.date ? `<br><span class="um-muted">📅 ${e(t.date)}</span>` : ""}`)}
       </section>
 
       <section class="um-sec">
-        <div class="um-sec-head"><span class="um-sec-title">장소 기억 <span class="um-sec-count">${places.length}</span></span></div>
-        <div class="um-editor">
-          <div class="um-grid2">
-            <input id="umExPlName" class="um-search-input" placeholder="장소명">
-            <input id="umExPlDetail" class="um-search-input" placeholder="특징·변화">
-          </div>
-          <button type="button" class="um-btn primary" data-act="add-extra" data-kind="places">＋ 장소 추가</button>
+        <div class="um-sec-head">
+          <span class="um-sec-title">장소 기억 <span class="um-sec-count">${places.length}</span></span>
+          <div class="um-sec-actions"><button type="button" class="um-pill-btn" data-act="open-note-popup" data-kind="places">＋ 추가</button></div>
         </div>
         ${renderMiniList(places, "places", (p) => `<b>${e(p.name)}</b> · ${e(p.detail)}`)}
       </section>
 
       <section class="um-sec">
-        <div class="um-sec-head"><span class="um-sec-title">소중한 물건 <span class="um-sec-count">${keepsakes.length}</span></span></div>
-        <div class="um-editor">
-          <div class="um-grid2">
-            <input id="umExKsOwner" class="um-search-input" placeholder="소유자 (인물명)">
-            <input id="umExKsName" class="um-search-input" placeholder="물건명 (예: 은반지)">
-          </div>
-          <input id="umExKsDetail" class="um-search-input" placeholder="의미·출처">
-          <button type="button" class="um-btn primary" data-act="add-extra" data-kind="keepsakes">＋ 물건 추가</button>
+        <div class="um-sec-head">
+          <span class="um-sec-title">소중한 물건 <span class="um-sec-count">${keepsakes.length}</span></span>
+          <div class="um-sec-actions"><button type="button" class="um-pill-btn" data-act="open-note-popup" data-kind="keepsakes">＋ 추가</button></div>
         </div>
         ${renderGroupedExtras(keepsakes, "keepsakes", (k) => ({ id: k.id, who: k.owner || "", text: `${k.name}: ${k.detail}` }))}
       </section>
 
       <section class="um-sec">
-        <div class="um-sec-head"><span class="um-sec-title">인물 수첩 <span class="um-sec-count">${notebook.length}</span></span></div>
-        <div class="um-editor">
-          <div class="um-grid2">
-            <input id="umExNbWho" class="um-search-input" placeholder="인물명">
-            <input id="umExNbText" class="um-search-input" placeholder="속마음·취향·다짐">
-          </div>
-          <button type="button" class="um-btn primary" data-act="add-extra" data-kind="notebook">＋ 수첩 메모 추가</button>
+        <div class="um-sec-head">
+          <span class="um-sec-title">인물 수첩 <span class="um-sec-count">${notebook.length}</span></span>
+          <div class="um-sec-actions"><button type="button" class="um-pill-btn" data-act="open-note-popup" data-kind="notebook">＋ 추가</button></div>
         </div>
         ${renderGroupedExtras(notebook, "notebook", (n) => ({ id: n.id, who: n.who || "", text: n.text }))}
       </section>
-    </div>`;
+    </div>${popupHtml}`;
   }
 
   function renderSettingsTab(c, ch, persona, entry) {
@@ -1696,39 +1800,6 @@
       ${extractedCount > 0 ? `<button type="button" class="um-menu-card" data-go="people">
         <div><b>등장인물 관리</b><span>추출된 등장인물 ${extractedCount}명 삭제</span></div><span>›</span>
       </button>` : ""}
-
-      <div class="um-sec-head" style="margin-top:8px;border-top:1px solid #24242c;padding-top:14px"><span class="um-sec-title">미리보기</span></div>
-
-      <div class="um-stat-grid">
-        <div class="um-stat"><b>~${stableTok.toLocaleString()}</b><span>고정 기억 토큰</span></div>
-        <div class="um-stat"><b>~${recallTok.toLocaleString()}</b><span>동적 회상 토큰</span></div>
-        <div class="um-stat"><b>${recalled.length}개</b><span>떠오른 장면</span></div>
-      </div>
-
-      <div class="um-sec">
-        <div class="um-sec-head">
-          <span class="um-sec-title" style="font-size:13.8px">회상 테스트 입력 <span class="um-sec-count">API 호출 없음</span></span>
-          ${previewQuery ? `<button type="button" class="um-pill-btn" data-act="clear-preview-q">최근 대화로</button>` : ""}
-        </div>
-        <input type="text" id="umPreviewQuery" class="um-search-input" value="${e(previewQuery)}" placeholder="비워 두면 최근 대화 기준 · 예) 옥상 반지 기억해?">
-      </div>
-
-      <div class="um-sec">
-        <div class="um-sec-head">
-          <span class="um-sec-title" style="font-size:14px">① 고정 기억 <span class="um-sec-count">history 앞</span></span>
-          <button type="button" class="um-pill-btn" data-act="copy-stable">복사</button>
-        </div>
-        <div class="um-preview">${e(stableText || "(현재 주입되는 고정 기억이 없어요.)")}</div>
-      </div>
-
-      <div class="um-sec">
-        <div class="um-sec-head">
-          <span class="um-sec-title" style="font-size:14px">② 동적 회상 <span class="um-sec-count">history 뒤</span></span>
-          <button type="button" class="um-pill-btn" data-act="copy-recall">복사</button>
-        </div>
-        ${whyCards ? `<div style="display:flex;flex-direction:column;gap:6px">${whyCards}</div>` : ""}
-        <div class="um-preview">${e(recallText || "(현재 대화와 키워드가 맞는 과거 장면이 없어요.)")}</div>
-      </div>
     </div>`;
   }
 
@@ -1754,6 +1825,7 @@
     const extras = typeof NS.recall.collectRecallExtras === "function"
       ? NS.recall.collectRecallExtras(s, ch?.messages || [], lastUser)
       : null;
+    if (extras) extras.orderOpts = { charName: c?.name || "", personaName: persona?.name || "" };
     const recallText = NS.core.renderRecalledMemory(recalled.map((x) => x.scene), extras);
     const stableTok = estimateTokens(stableText);
     const recallTok = estimateTokens(recallText);
@@ -1779,7 +1851,7 @@
 
         <div class="um-sec">
           <div class="um-sec-head">
-            <span class="um-sec-title" style="font-size:13.8px">회상 테스트 입력</span>
+            <span class="um-sec-title" style="font-size:13.8px">회상 테스트 입력 <span class="um-sec-count">API 호출 없음</span></span>
             ${previewQuery ? `<button type="button" class="um-pill-btn" data-act="clear-preview-q">최근 대화로</button>` : ""}
           </div>
           <input type="text" id="umPreviewQuery" class="um-search-input" value="${e(previewQuery)}" placeholder="비워 두면 최근 대화 기준 · 예) 옥상 반지 기억해?">
@@ -1839,7 +1911,9 @@
           ? renderMemoryView(c, ch, persona, entry)
           : mainView === "notes"
             ? renderNotesTab(c, ch, persona, entry)
-            : renderSettingsTab(c, ch, persona, entry);
+            : mainView === "preview"
+              ? renderPreviewView(c, ch, entry)
+              : renderSettingsTab(c, ch, persona, entry);
       }
     }
 
@@ -1851,12 +1925,13 @@
         <div class="um-top-tabs">
           <button type="button" class="um-top-tab ${mainView === "memory" ? "active" : ""}" data-main="memory">기억</button>
           <button type="button" class="um-top-tab ${mainView === "notes" ? "active" : ""}" data-main="notes">수첩</button>
+          <button type="button" class="um-top-tab ${mainView === "preview" ? "active" : ""}" data-main="preview">미리보기</button>
           <button type="button" class="um-top-tab ${mainView === "settings" ? "active" : ""}" data-main="settings">설정</button>
         </div>
         <button type="button" class="um-close-x" data-act="close" aria-label="닫기">✕</button>
       </div>
       ${!isEnabled ? `<div class="um-disabled-banner">우주서재가 꺼져 있어요 · 왼쪽 위 토글을 켜면 다시 사용할 수 있어요.</div>` : ""}
-      <div class="${isEnabled ? "" : "um-body-disabled"}" style="${isEnabled ? "flex:1;min-height:0;display:flex;flex-direction:column" : ""}">${body}</div>
+      <div class="${isEnabled ? "" : "um-body-disabled"}" style="position:relative;${isEnabled ? "flex:1;min-height:0;display:flex;flex-direction:column" : ""}">${body}</div>
     `;
     lastRenderKey = renderKey;
     if (keepScroll) {
@@ -1877,6 +1952,7 @@
       el.addEventListener("click", () => {
         mainView = el.dataset.main;
         editingItem = null;
+        notePopupKind = "";
         manageSection = "menu";
         renderModal();
       });
@@ -2025,6 +2101,14 @@
             }
             return;
           }
+          if (act === "open-note-popup") {
+            notePopupKind = el.dataset.kind || "";
+            return renderModal();
+          }
+          if (act === "close-note-popup") {
+            notePopupKind = "";
+            return renderModal();
+          }
           if (act === "add-extra") {
             const kind = el.dataset.kind || "";
             const prevList = Array.isArray(entry.ledger.settings[kind]) ? [...entry.ledger.settings[kind]] : [];
@@ -2055,6 +2139,7 @@
             if (!item) return;
             const nextSettings = NS.config.normalizeSettings({ ...entry.ledger.settings, [kind]: [...prevList, item] });
             await NS.db.saveLedger(ch.id, { ...entry.ledger, settings: nextSettings });
+            notePopupKind = "";
             showNotice("추가했어요.");
             return renderModal();
           }
@@ -2412,6 +2497,11 @@
 
   function onKeyDown(e) {
     if (e.key === "Escape" && document.getElementById(OVERLAY_ID)?.classList.contains("show")) {
+      if (notePopupKind) {
+        notePopupKind = "";
+        renderModal();
+        return;
+      }
       closeModal();
     }
   }
