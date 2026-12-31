@@ -260,9 +260,21 @@
     if (daySince) {
       const n = Math.max(1, Number(daySince[1]));
       const out = new Date(base.getFullYear(), base.getMonth(), base.getDate() - (n - 1));
-      return formatShortDate(out);
+      return `${formatShortDate(out)}부터`;
     }
     return "";
+  }
+
+  /** 트래커 날짜 표기 통일: D-N → 24/1/10, N일째 → 24/5/16부터, 기간 → 24/5/16~24/5/23 */
+  function formatTrackerDateLabel(tracker, baseDateRaw) {
+    const v = String(tracker?.value || "").trim();
+    const d = String(tracker?.date || "").trim();
+    if (d) {
+      if (d.includes("~") || d.includes("부터")) return d;
+      if (/\d+\s*일\s*째/.test(v)) return `${d}부터`;
+      return d;
+    }
+    return computeTrackerDate(v, baseDateRaw);
   }
 
   /** 동적 회상 기억 (history 뒤 / 현재 사용자 메시지 직전 주입 → 앞쪽 캐시를 깨지 않음) */
@@ -297,8 +309,9 @@
     if (extras && typeof extras === "object") {
       if (Array.isArray(extras.trackers) && extras.trackers.length) {
         sections.push(`[트래커]\n${extras.trackers.map((t) => {
-          const dt = t.date || computeTrackerDate(t.value, extras.baseDate || "");
-          return `- ${t.label}: ${t.value}${dt ? ` (${dt})` : ""}`;
+          const dt = formatTrackerDateLabel(t, extras.baseDate || "");
+          // 정확한 날짜가 있으면 AI가 stale D-7/N일째에 헷갈리지 않도록 고정 날짜만 전송
+          return dt ? `- ${t.label}: ${dt}` : `- ${t.label}: ${t.value}`;
         }).join("\n")}`);
       }
       if (Array.isArray(extras.places) && extras.places.length) {
@@ -521,6 +534,7 @@
     parseShortDate,
     formatShortDate,
     computeTrackerDate,
+    formatTrackerDateLabel,
     normalizeThread,
     normalizeFact,
     normalizeQuote,
