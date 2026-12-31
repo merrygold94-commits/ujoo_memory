@@ -212,5 +212,58 @@
     }
   }
 
-  NS.recall = { tokenize, fastRecall, modelRecall, collectRecallExtras };
+  /** 임베딩 의미 검색 (vectorRecall) — 후보 부족·오류 시 fastRecall 폴백 */
+  async function vectorRecall(scenes, ledger, recentMessages, currentText, options = {}) {
+    const list = Array.isArray(scenes) ? scenes.filter(Boolean) : [];
+    if (!list.length) return [];
+    const maxPicks = Math.max(1, Math.min(6, Number(options.maxRecallScenes) || 3));
+    const tail = (Array.isArray(recentMessages) ? recentMessages : [])
+      .slice(-4)
+      .map((m) => String(m?.text || m?.content || "").slice(-350))
+      .join(" ");
+    const queryText = `${tail} ${String(currentText || "").slice(-600)}`.trim();
+    if (!queryText || !NS.vectors?.searchSimilar) {
+      return fastRecall(list, ledger, recentMessages, currentText, options);
+    }
+    try {
+      const hits = await NS.vectors.searchSimilar({
+        chatId: options.chatId || ledger?.chat_id,
+        scenes: list,
+        queryText,
+        settings: options,
+        chara: options.chara,
+        limit: options.candidateLimit || maxPicks,
+        minScore: Number.isFinite(Number(options.minEmbedScore)) ? Number(options.minEmbedScore) : 0.25
+      });
+      if (hits.length) return hits;
+    } catch (err) {
+      console.warn("[UjooMemory] vectorRecall 실패 → fastRecall 폴백:", err?.message || err);
+    }
+    return fastRecall(list, ledger, recentMessages, currentText, options);
+  }
+
+  /** 기억서재 최종형 (hybrid): 임베딩으로 상위 8~10개 후보 추출 → AI가 최종 maxRecallScenes개만 선택 */
+  async function hybridRecall(scenes, ledger, recentMessages, currentText, options = {}) {
+    const list = Array.isArray(scenes) ? scenes.filter(Boolean) : [];
+    if (!list.length) return [];
+    const maxPicks = Math.max(1, Math.min(6, Number(options.maxRecallScenes) || 3));
+    const candidates = await vectorRecall(list, ledger, recentMessages, currentText, {
+      ...options,
+      candidateLimit: Math.max(8, maxPicks * 3)
+    });
+    if (!candidates.length) return [];
+    if (candidates.length <= maxPicks) return candidates;
+    const conn = options.connection;
+    if (!conn || !conn.key) return candidates.slice(0, maxPicks);
+
+    const candScenes = candidates.map((x) => x.scene);
+    const chosen = await modelRecall(candScenes, ledger, recentMessages, currentText, {
+      ...options,
+      maxRecallScenes: maxPicks,
+      connection: conn
+    });
+    return chosen.length ? chosen : candidates.slice(0, maxPicks);
+  }
+
+  NS.recall = { tokenize, fastRecall, modelRecall, vectorRecall, hybridRecall, collectRecallExtras };
 })();

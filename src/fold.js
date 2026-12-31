@@ -306,6 +306,12 @@ OOC나 메타 대화((OOC: ...), [OOC: ...])는 무시해.
 
       if (newScenes.length) {
         await NS.db.upsertScenes(chatId, newScenes);
+        // 임베딩/하이브리드 모드면 새 장면을 백그라운드로 즉시 색인 (실패해도 장면 저장은 유지)
+        if (["embed", "hybrid"].includes(settings.recallMode) && NS.vectors?.embedAndSaveScenes) {
+          NS.vectors.embedAndSaveScenes({ chatId, scenes: newScenes, settings, chara }).catch((e) => {
+            console.warn("[UjooMemory] 새 장면 자동 임베딩 실패:", e?.message || e);
+          });
+        }
       }
 
       const lastItem = slice[slice.length - 1];

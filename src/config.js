@@ -18,7 +18,9 @@
     foldThresholdTurns: 8,  // 창 밖에 이만큼(턴) 쌓이면 백그라운드 장면 접기 실행
     maxRecallScenes: 3,     // 한 턴에 떠올릴 최대 장면 수
     minRecallScore: 2.6,    // fastRecall 최소 매칭 점수
-    recallMode: "fast",     // "fast" (키워드 무료) | "model" (AI 목차 선택)
+    recallMode: "fast",     // "fast" | "embed" | "hybrid" | "model"
+    embedConnectionId: "",  // 임베딩용 OpenRouter / Google AI Studio 연결 id (비우면 자동)
+    embedModel: "",         // 비우면 공급자 기본값 (openai/text-embedding-3-small | gemini-embedding-001)
     modelId: "",            // 장면 접기·요약 분류에 사용할 db.connections[].id
     hiddenPeople: [],       // 상단 인물 목록에서 숨긴 이름들
     chapters: [],           // 오래된 장면을 묶은 챕터 목록
@@ -51,7 +53,9 @@
       minRecallScore: Number.isFinite(Number(s.minRecallScore)) && Number(s.minRecallScore) > 0
         ? Number(s.minRecallScore)
         : DEFAULT_SETTINGS.minRecallScore,
-      recallMode: s.recallMode === "model" ? "model" : "fast",
+      recallMode: ["fast", "embed", "hybrid", "model"].includes(s.recallMode) ? s.recallMode : "fast",
+      embedConnectionId: String(s.embedConnectionId || ""),
+      embedModel: String(s.embedModel || "").trim().slice(0, 100),
       modelId: String(s.modelId || ""),
       hiddenPeople: Array.isArray(s.hiddenPeople)
         ? [...new Set(s.hiddenPeople.map((v) => String(v || "").trim()).filter(Boolean))]

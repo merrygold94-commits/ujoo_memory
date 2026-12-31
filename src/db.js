@@ -193,6 +193,9 @@
 
     const entry = getEntry(chatId);
     entry.scenes = entry.scenes.filter((s) => s.scene_id !== String(sceneId));
+    if (NS.vectors?.deleteVector) {
+      NS.vectors.deleteVector(chatId, sceneId).catch(() => {});
+    }
     return true;
   }
 

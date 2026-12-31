@@ -13,6 +13,7 @@
     "src/config.js",
     "src/core.js",
     "src/db.js",
+    "src/vectors.js",
     "src/recall.js",
     "src/conflicts.js",
     "src/chapters.js",
@@ -52,18 +53,26 @@
     const NS = window.__ujooMemModules;
     const entry = NS?.db?.getCached?.(ch.id);
     if (!entry || !entry.loaded || entry.ledger?.settings?.enabled === false) return;
-    if (entry.ledger?.settings?.recallMode !== "model") return;
-    const conn = NS.config.resolveConnection(entry.ledger.settings, chara);
-    if (!conn || !conn.key) return;
-    const key = `${ch.id}::${String(currentText || "").slice(0, 200)}::${entry.scenes.length}`;
-    const list = await NS.recall.modelRecall(
-      entry.scenes,
-      entry.ledger,
-      Array.isArray(ch.messages) ? ch.messages : [],
-      currentText,
-      { ...entry.ledger.settings, connection: conn }
-    );
-    cachedModelRecall = { key, list };
+    const mode = entry.ledger?.settings?.recallMode || "fast";
+    if (!["model", "embed", "hybrid"].includes(mode)) return;
+
+    const msgs = Array.isArray(ch.messages) ? ch.messages : [];
+    const opts = {
+      ...entry.ledger.settings,
+      chatId: ch.id,
+      chara,
+      connection: NS.config.resolveConnection(entry.ledger.settings, chara)
+    };
+    const key = `${ch.id}::${mode}::${String(currentText || "").slice(0, 200)}::${entry.scenes.length}`;
+    let list = null;
+    if (mode === "embed") {
+      list = await NS.recall.vectorRecall(entry.scenes, entry.ledger, msgs, currentText, opts);
+    } else if (mode === "hybrid") {
+      list = await NS.recall.hybridRecall(entry.scenes, entry.ledger, msgs, currentText, opts);
+    } else if (mode === "model" && opts.connection?.key) {
+      list = await NS.recall.modelRecall(entry.scenes, entry.ledger, msgs, currentText, opts);
+    }
+    if (Array.isArray(list)) cachedModelRecall = { key, list };
   }
 
   function promptMemoryHook(chara, ch, currentText) {
@@ -77,8 +86,9 @@
 
     const stable = NS.core.renderStableMemory(entry.ledger);
     const msgs = Array.isArray(ch.messages) ? ch.messages : [];
-    const rKey = `${ch.id}::${String(currentText || "").slice(0, 200)}::${entry.scenes.length}`;
-    const recalledList = (entry.ledger?.settings?.recallMode === "model" && cachedModelRecall.key === rKey && Array.isArray(cachedModelRecall.list))
+    const mode = entry.ledger?.settings?.recallMode || "fast";
+    const rKey = `${ch.id}::${mode}::${String(currentText || "").slice(0, 200)}::${entry.scenes.length}`;
+    const recalledList = (["model", "embed", "hybrid"].includes(mode) && cachedModelRecall.key === rKey && Array.isArray(cachedModelRecall.list))
       ? cachedModelRecall.list
       : NS.recall.fastRecall(entry.scenes, entry.ledger, msgs, currentText, entry.ledger.settings);
     const extras = typeof NS.recall.collectRecallExtras === "function"
@@ -117,6 +127,7 @@
       window.__ujooOnTurnComplete = prevTurnHook || undefined;
     }
     try { window.__ujooMemModules?.ui?.unmount?.(); } catch (_) {}
+    try { window.__ujooMemModules?.vectors?.clearCache?.(); } catch (_) {}
     try { window.__ujooMemModules?.db?.clearCache?.(); } catch (_) {}
     if (window.__ujooMemoryCleanup === cleanup) {
       delete window.__ujooMemoryCleanup;

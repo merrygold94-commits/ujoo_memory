@@ -24,6 +24,7 @@
   let pendingImport = null;
   let importBusy = false;
   let foldBusy = false;
+  let embedBusy = false;
   let correctBusy = false;
   let statusMessage = "";
   let sceneFilter = "";
@@ -1445,10 +1446,41 @@
         <div class="um-field">
           <label>회상 방식</label>
           <select id="umCfgRecallMode">
-            <option value="fast" ${s.recallMode !== "model" ? "selected" : ""}>빠른 키워드 회상 (무료 · 지연 없음)</option>
-            <option value="model" ${s.recallMode === "model" ? "selected" : ""}>AI 목차 회상 (저렴한 모델이 직접 선택 · 실패 시 자동 폴백)</option>
+            <option value="fast" ${s.recallMode === "fast" ? "selected" : ""}>빠른 키워드 회상 (무료 · 지연 없음)</option>
+            <option value="embed" ${s.recallMode === "embed" ? "selected" : ""}>임베딩 의미 검색 (초저가 · 1,000장면+ 초반까지 정확)</option>
+            <option value="hybrid" ${s.recallMode === "hybrid" ? "selected" : ""}>임베딩 + AI 하이브리드 (기억서재 최종형 · 최고 정확도)</option>
+            <option value="model" ${s.recallMode === "model" ? "selected" : ""}>AI 목차 회상 (저렴한 모델이 직접 선택)</option>
           </select>
         </div>
+        ${(() => {
+          const conns = (typeof db !== "undefined" && Array.isArray(db.connections))
+            ? db.connections.filter((x) => x && ["OpenRouter", "Google AI Studio"].includes(String(x.provider || "").trim()))
+            : [];
+          const stats = NS.vectors?.getStats ? NS.vectors.getStats(ch.id, entry.scenes || [], s, c) : { total: 0, indexed: 0, model: "", missingTable: false, hasConnection: false };
+          return `<div class="um-editor">
+            <div class="um-sec-title" style="font-size:13.5px">임베딩 의미 검색 (OpenRouter · Google AI Studio)</div>
+            <div class="um-grid2">
+              <div class="um-field">
+                <label>임베딩 API 연결</label>
+                <select id="umCfgEmbedConn">
+                  <option value="" ${!s.embedConnectionId ? "selected" : ""}>자동 선택 (현재/정리 모델 키 재사용)</option>
+                  ${conns.map((x) => `<option value="${e(x.id)}" ${s.embedConnectionId === x.id ? "selected" : ""}>${e(x.name || x.provider)} (${e(x.provider)})${x.key ? "" : " · Key 필요"}</option>`).join("")}
+                </select>
+              </div>
+              <div class="um-field">
+                <label>임베딩 모델 (비우면 기본값)</label>
+                <input id="umCfgEmbedModel" value="${e(s.embedModel || "")}" placeholder="${e(stats.model || "qwen/qwen3-embedding-8b")}">
+              </div>
+            </div>
+            <div class="um-row">
+              <span class="um-muted">색인됨: <b>${stats.indexed} / ${stats.total}</b>장면${stats.missingTable ? " (⚠ schema.sql 실행 필요)" : ""}</span>
+              <div style="display:flex;gap:6px">
+                <button type="button" class="um-btn primary" data-act="index-vectors" ${embedBusy ? "disabled" : ""}>${embedBusy ? "색인 중…" : "전체 장면 색인"}</button>
+                ${embedBusy ? `<button type="button" class="um-btn danger" data-act="stop-vectors">중지</button>` : ""}
+              </div>
+            </div>
+          </div>`;
+        })()}
         <div class="um-info">
           <b>기억서재 방식 적용됨</b>: 창 밖으로 나가기 전에 <b>미리 정리(lead 8개)</b>해 기억 공백을 없애고, 본문은 자르지 않고 <b>배치당 20,000자</b> 단위로 자동 분할합니다. 작은 창에서는 대기량도 자동 축소됩니다.
         </div>
@@ -2048,6 +2080,9 @@
               source: prev?.source || "manual"
             });
             await NS.db.upsertScenes(ch.id, [sc]);
+            if (["embed", "hybrid"].includes(entry.ledger.settings.recallMode) && NS.vectors?.embedAndSaveScenes) {
+              NS.vectors.embedAndSaveScenes({ chatId: ch.id, scenes: [sc], settings: entry.ledger.settings, chara: c }).catch(() => {});
+            }
             editingItem = null;
             mainView = "memory";
             showNotice("저장했어요.");
@@ -2123,6 +2158,9 @@
             renderModal();
             try {
               const res = await NS.importer.commitImportedData(ch.id, pendingImport, { markCurrentFolded });
+              if (res.addedScenes > 0 && ["embed", "hybrid"].includes(entry.ledger.settings.recallMode) && NS.vectors?.embedAndSaveScenes) {
+                NS.vectors.embedAndSaveScenes({ chatId: ch.id, scenes: pendingImport.scenes || [], settings: entry.ledger.settings, chara: c }).catch(() => {});
+              }
               pendingImport = null;
               mainView = "memory";
               manageSection = "menu";
@@ -2142,12 +2180,52 @@
               windowTurns: Number(document.getElementById("umCfgWindow")?.value),
               foldThresholdTurns: Number(document.getElementById("umCfgThreshold")?.value),
               maxRecallScenes: Number(document.getElementById("umCfgMaxRecall")?.value),
-              recallMode: document.getElementById("umCfgRecallMode")?.value === "model" ? "model" : "fast",
+              recallMode: ["fast", "embed", "hybrid", "model"].includes(document.getElementById("umCfgRecallMode")?.value)
+                ? document.getElementById("umCfgRecallMode").value
+                : "fast",
+              embedConnectionId: document.getElementById("umCfgEmbedConn")?.value || "",
+              embedModel: document.getElementById("umCfgEmbedModel")?.value.trim() || "",
               modelId: document.getElementById("umCfgModel")?.value || ""
             });
             await NS.db.saveLedger(ch.id, { ...entry.ledger, settings: nextSettings });
+            if (["embed", "hybrid"].includes(nextSettings.recallMode) && NS.vectors?.ensureLoaded) {
+              NS.vectors.ensureLoaded(ch.id, { force: true }).then(() => renderModal());
+            }
             showNotice("설정을 저장했어요.");
             return renderModal();
+          }
+          if (act === "stop-vectors") {
+            NS.vectors?.requestStop?.(ch.id);
+            statusMessage = "현재 배치가 끝나면 색인을 중지할게요…";
+            return renderModal();
+          }
+          if (act === "index-vectors") {
+            const nextSettings = NS.config.normalizeSettings({
+              ...entry.ledger.settings,
+              embedConnectionId: document.getElementById("umCfgEmbedConn")?.value || entry.ledger.settings.embedConnectionId || "",
+              embedModel: document.getElementById("umCfgEmbedModel")?.value.trim() ?? entry.ledger.settings.embedModel ?? ""
+            });
+            await NS.db.saveLedger(ch.id, { ...entry.ledger, settings: nextSettings });
+            embedBusy = true;
+            statusMessage = "장면 임베딩 색인 시작…";
+            renderModal();
+            try {
+              const res = await NS.vectors.embedAndSaveScenes({
+                chatId: ch.id,
+                scenes: entry.scenes || [],
+                settings: nextSettings,
+                chara: c,
+                onStatus: (m) => { statusMessage = m; renderModal(); }
+              });
+              statusMessage = res.embedded > 0
+                ? `임베딩 색인 완료: 새로 ${res.embedded}개 · 기존 유지 ${res.skipped}개${res.stopped ? " (중지됨)" : ""}`
+                : `이미 모든 장면(${res.skipped}개)이 색인돼 있어요.`;
+              showNotice(statusMessage);
+            } finally {
+              embedBusy = false;
+              renderModal();
+            }
+            return;
           }
           if (act === "stop-fold") {
             NS.fold.requestStopFold?.(ch.id);
@@ -2224,6 +2302,7 @@
     const { ch } = getActiveCtx();
     if (ch?.id) {
       await NS.db.ensureLoaded(ch.id);
+      if (NS.vectors?.ensureLoaded) NS.vectors.ensureLoaded(ch.id).then(() => { if (overlay.classList.contains("show")) renderModal(); });
       if (overlay.classList.contains("show")) renderModal();
     }
   }
