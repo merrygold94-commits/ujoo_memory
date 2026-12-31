@@ -1331,8 +1331,11 @@
   function renderModelSelectOptions(s) {
     const e = NS.core.escapeHtml;
     const conns = NS.config.getSelectableConnections();
-    return `<option value="" ${!s.modelId ? "selected" : ""}>자동 선택 (요약 모델 / Flash 우선)</option>` +
-      conns.map((x) => `<option value="${e(x.id)}" ${s.modelId === x.id ? "selected" : ""}>${e(x.name || x.model)} · ${e(x.model)}${x.key ? "" : " (Key 필요)"}</option>`).join("");
+    const selectedId = (s.modelId && conns.some((x) => x.id === s.modelId))
+      ? s.modelId
+      : NS.config.findBestDefaultConnectionId();
+    if (!conns.length) return `<option value="">사용 가능한 모델 연결이 없습니다.</option>`;
+    return conns.map((x) => `<option value="${e(x.id)}" ${selectedId === x.id ? "selected" : ""}>${e(x.name || x.model)} · ${e(x.model)}${x.key ? "" : " (Key 필요)"}</option>`).join("");
   }
 
   function renderManageView(c, ch, persona, entry) {
@@ -1463,8 +1466,13 @@
               <div class="um-field">
                 <label>임베딩 API 연결</label>
                 <select id="umCfgEmbedConn">
-                  <option value="" ${!s.embedConnectionId ? "selected" : ""}>자동 선택 (현재/정리 모델 키 재사용)</option>
-                  ${conns.map((x) => `<option value="${e(x.id)}" ${s.embedConnectionId === x.id ? "selected" : ""}>${e(x.name || x.provider)} (${e(x.provider)})${x.key ? "" : " · Key 필요"}</option>`).join("")}
+                  ${(() => {
+                    if (!conns.length) return `<option value="">사용 가능한 연결 없음</option>`;
+                    const defEmbed = (s.embedConnectionId && conns.some((x) => x.id === s.embedConnectionId))
+                      ? s.embedConnectionId
+                      : (conns.find((x) => /gemini[\s_-]*3[\s_-]*flash/i.test(`${x.name || ""} ${x.model || ""}`))?.id || conns[0].id);
+                    return conns.map((x) => `<option value="${e(x.id)}" ${defEmbed === x.id ? "selected" : ""}>${e(x.name || x.provider)} (${e(x.provider)})${x.key ? "" : " · Key 필요"}</option>`).join("");
+                  })()}
                 </select>
               </div>
               <div class="um-field">

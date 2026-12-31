@@ -14,8 +14,8 @@
 
   const DEFAULT_SETTINGS = {
     enabled: true,          // 이 채팅방에서 우주서재 사용
-    windowTurns: 30,        // 최근 대화 창 크기 (턴 기준: 1턴 = 유저+AI 2메시지)
-    foldThresholdTurns: 8,  // 창 밖에 이만큼(턴) 쌓이면 백그라운드 장면 접기 실행
+    windowTurns: 5,         // 최근 대화 창 크기 (턴 기준: 1턴 = 유저+AI 2메시지)
+    foldThresholdTurns: 3,  // 자동 정리 최소 대기 (작은 창이면 자동으로 더 축소)
     maxRecallScenes: 3,     // 한 턴에 떠올릴 최대 장면 수
     minRecallScore: 2.6,    // fastRecall 최소 매칭 점수
     recallMode: "fast",     // "fast" | "embed" | "hybrid" | "model"
@@ -124,27 +124,25 @@
     };
   }
 
-  function findBestDefaultConnectionId(chara) {
-    const conns = (typeof db !== "undefined" && Array.isArray(db.connections)) ? db.connections : [];
+  function findBestDefaultConnectionId() {
+    const conns = getSelectableConnections();
     const usable = conns.filter((x) => x && x.key && x.model);
-    if (!usable.length) return "";
-    // 1) 캐릭터 요약 모델에 설정된 연결 우선 (보통 Flash 등 저렴한 모델)
-    const sumModel = chara?.summaryConfig?.model;
-    if (sumModel && usable.some((x) => x.id === sumModel)) return sumModel;
-    // 2) 이름이나 모델명에 flash / mini / lite / 26b가 포함된 저렴한 연결
-    const cheap = usable.find((x) => /flash|mini|lite|haiku|26b|gemma/i.test(`${x.name || ""} ${x.model || ""}`));
-    if (cheap) return cheap.id;
-    return usable[0].id;
+    const pool = usable.length ? usable : conns;
+    if (!pool.length) return "";
+    // 기본 모델: Gemini 3 Flash 우선
+    const g3f = pool.find((x) => /gemini[\s_-]*3[\s_-]*flash/i.test(`${x.name || ""} ${x.model || ""}`));
+    if (g3f) return g3f.id;
+    return pool[0].id;
   }
 
-  function resolveConnection(settings, chara) {
+  function resolveConnection(settings) {
     const conns = (typeof db !== "undefined" && Array.isArray(db.connections)) ? db.connections : [];
     if (settings?.modelId) {
       const picked = conns.find((x) => x && x.id === settings.modelId);
       if (picked) return picked;
     }
-    const autoId = findBestDefaultConnectionId(chara);
-    return autoId ? conns.find((x) => x.id === autoId) || null : null;
+    const defId = findBestDefaultConnectionId();
+    return defId ? conns.find((x) => x && x.id === defId) || null : null;
   }
 
   function getSelectableConnections() {

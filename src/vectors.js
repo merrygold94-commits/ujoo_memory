@@ -52,7 +52,7 @@
     return parts.join(" · ").slice(0, 2000);
   }
 
-  function resolveEmbedConnection(settings, chara) {
+  function resolveEmbedConnection(settings) {
     const conns = (typeof db !== "undefined" && Array.isArray(db.connections)) ? db.connections : [];
     const usable = conns.filter((c) => c && c.key && ["OpenRouter", "Google AI Studio"].includes(String(c.provider || "").trim()));
     if (!usable.length) return null;
@@ -60,14 +60,8 @@
       const picked = usable.find((c) => c.id === settings.embedConnectionId);
       if (picked) return picked;
     }
-    if (settings?.modelId) {
-      const picked = usable.find((c) => c.id === settings.modelId);
-      if (picked) return picked;
-    }
-    if (chara?.connectionId) {
-      const picked = usable.find((c) => c.id === chara.connectionId);
-      if (picked) return picked;
-    }
+    const g3f = usable.find((c) => /gemini[\s_-]*3[\s_-]*flash/i.test(`${c.name || ""} ${c.model || ""}`));
+    if (g3f) return g3f;
     return usable[0];
   }
 
