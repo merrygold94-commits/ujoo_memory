@@ -12,8 +12,8 @@
   "add_facts": [{ "who": "인물명(선택)", "text": "새로 추가할 사실" }],
   "update_facts": [{ "id": "기존 fact id", "who": "수정할 인물명", "text": "수정된 사실 문장" }],
   "delete_fact_ids": ["삭제할 fact id"],
-  "add_threads": [{ "kind": "promise|emotion|secret|pending|state", "title": "제목", "detail": "내용", "deadline": "기한/조건(선택)", "unaware": ["모르는 인물(선택)"] }],
-  "update_threads": [{ "id": "기존 thread id", "kind": "...", "title": "...", "detail": "...", "deadline": "...", "unaware": ["..."], "status": "open|resolved" }],
+  "add_threads": [{ "kind": "promise|emotion|secret|pending|state", "title": "제목", "detail": "내용", "deadline": "기한/조건(선택)", "aware": ["아는 인물(선택)"], "unaware": ["모르는 인물(선택)"] }],
+  "update_threads": [{ "id": "기존 thread id", "kind": "...", "title": "...", "detail": "...", "deadline": "...", "aware": ["..."], "unaware": ["..."], "status": "open|resolved" }],
   "resolve_thread_ids": ["끝났다고 한 thread id"],
   "delete_thread_ids": ["삭제할 thread id"],
   "update_scenes": [{ "scene_id": "기존 scene_id", "title": "...", "time_label": "...", "place": "...", "summary": "...", "events": ["..."], "keywords": ["..."] }],
@@ -43,7 +43,7 @@
     }
 
     const threadsJson = (entry.ledger.threads || []).slice(0, 60).map((t) => ({
-      id: t.id, kind: t.kind, status: t.status, title: t.title, detail: t.detail, deadline: t.deadline || "", unaware: t.unaware || []
+      id: t.id, kind: t.kind, status: t.status, title: t.title, detail: t.detail, deadline: t.deadline || "", aware: t.aware || [], unaware: t.unaware || []
     }));
     const factsJson = (entry.ledger.facts || []).slice(0, 80).map((f) => ({
       id: f.id, who: f.who, text: f.text

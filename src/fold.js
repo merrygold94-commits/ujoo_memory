@@ -31,6 +31,7 @@ OOC나 메타 대화((OOC: ...), [OOC: ...])는 무시해.
       "title": "짧은 핵심 제목 (조사 생략)",
       "detail": "미해결 내용 초압축 (조사·어미 생략)",
       "deadline": "기한/조건 (선택, 없으면 빈 문자열)",
+      "aware": ["비밀·관계를 알고 있는 인물명 (선택)"],
       "unaware": ["비밀·사실 모르는 인물명 (선택)"]
     }
   ],
@@ -56,7 +57,8 @@ OOC나 메타 대화((OOC: ...), [OOC: ...])는 무시해.
 - scenes는 장소·시간·화제가 바뀔 때 1~3개 정도로 자연스럽게 나눠.
 - 이미 지나가서 끝난 사건·대화는 scenes에만 넣고 new_threads에는 넣지 마.
 - new_threads는 앞으로도 기억해야 할 약속·감정·비밀·미해결 일·유지 상태만 엄선해.
-- secret/중요 사실 중 특정 인물이 모르는 정보면 unaware 배열에 해당 인물명 명시(메타 지식 방지).
+- new_facts는 인물별로 억지로 쪼개지 마! 공통 사실·관계·배경·조연 관련 내용은 who를 빈 문자열("")로 두고 한 줄로 써. 메인 캐릭터나 페르소나 한 명에게만 딱 해당하는 개인 사실(습관·알레르기·건강·개인 설정 등)일 때만 who에 그 이름을 넣어.
+- secret/중요 사실(예: 비밀 연애·정체·거짓말)에서 특정 인물이 아는지/모르는지가 중요하면 aware(아는 사람)·unaware(모르는 사람) 배열에 명시해(메타 지식 방지).
 - recollections는 잠들었거나 술·열·부재 등으로 기억이 흐릿하거나(partial) 못 하는(none) 인물이 있거나, 입장 차가 클 때만 적어.
 - trackers 날짜(date) 표기 통일: D-N/D+N은 날짜만(예: 24/1/10), N일째는 '날짜부터'(예: 24/5/16부터), 기한·기간은 '시작~끝'(예: 24/5/16~24/5/23)으로 적어.
 - place_notes/keepsakes/trackers/notebook은 원문에 새로 분명하게 나온 항목만 적고, 없으면 빈 배열([])로 둬.
@@ -282,6 +284,7 @@ OOC나 메타 대화((OOC: ...), [OOC: ...])는 무시해.
         ? openThreads.map((t) => {
           const extras = [
             t.deadline ? `기한:${t.deadline}` : "",
+            Array.isArray(t.aware) && t.aware.length ? `앎:${t.aware.join(",")}` : "",
             Array.isArray(t.unaware) && t.unaware.length ? `모름:${t.unaware.join(",")}` : ""
           ].filter(Boolean).join("|");
           return `- id:${t.id} (${NS.config.KIND_LABELS[t.kind] || t.kind}) ${t.title}${t.detail ? `·${t.detail}` : ""}${extras ? ` (${extras})` : ""}`;

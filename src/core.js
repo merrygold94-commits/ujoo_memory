@@ -32,6 +32,7 @@
       title: String(t.title || "").trim().slice(0, 140),
       detail: String(t.detail || "").trim().slice(0, 600),
       deadline: String(t.deadline || "").trim().slice(0, 80),
+      aware: normalizeUnaware(t.aware),
       unaware: normalizeUnaware(t.unaware),
       status: t.status === "resolved" ? "resolved" : "open",
       updatedAt: Number(t.updatedAt) || Date.now()
@@ -200,6 +201,7 @@
           const core = [t.title, t.detail].filter(Boolean).join("·");
           const tags = [];
           if (t.deadline) tags.push(`기한:${t.deadline}`);
+          if (Array.isArray(t.aware) && t.aware.length) tags.push(`앎:${t.aware.join(",")}`);
           if (Array.isArray(t.unaware) && t.unaware.length) tags.push(`모름:${t.unaware.join(",")}`);
           lines.push(`- ${core}${tags.length ? ` (${tags.join("|")})` : ""}`);
         }
@@ -208,11 +210,10 @@
     if (facts.length) {
       if (lines.length) lines.push("");
       lines.push("[핵심사실]");
-      for (const grp of groupFactsByPerson(facts, orderOpts)) {
-        lines.push(grp.label);
-        for (const f of grp.items) {
-          lines.push(`- ${f.text}`);
-        }
+      for (const f of facts) {
+        const who = String(f.who || "").trim();
+        const showTag = who && who !== "공통" && !String(f.text || "").startsWith(who);
+        lines.push(showTag ? `- [${who}] ${f.text}` : `- ${f.text}`);
       }
     }
     return lines.join("\n");

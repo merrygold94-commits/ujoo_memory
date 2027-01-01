@@ -638,6 +638,10 @@
         background: #33291d;
         color: #f0cf8b;
       }
+      .um-meta-chip.aware {
+        background: #1d3328;
+        color: #8ee0b5;
+      }
       .um-expand-row {
         width: 100%;
         border: none;
@@ -655,15 +659,30 @@
 
       /* 인물 정보 카드 */
       .um-fact-item {
-        padding: 12px 14px;
+        padding: 11px 14px;
         border-bottom: 1px solid #2a2a33;
         cursor: pointer;
       }
       .um-fact-item:last-child { border-bottom: none; }
       .um-fact-text {
-        font-size: 13.5px;
-        line-height: 1.5;
+        font-size: 13.3px;
+        line-height: 1.52;
         color: #ecebf2;
+      }
+      .um-fact-tag {
+        display: inline-block;
+        margin-right: 6px;
+        padding: 1px 6px;
+        border-radius: 6px;
+        font-size: 10.8px;
+        font-weight: 700;
+        background: #272734;
+        color: #b5b5c8;
+        vertical-align: 1px;
+      }
+      .um-fact-tag.is-main {
+        background: #33294d;
+        color: #d6c3ff;
       }
       .um-fact-who {
         margin-top: 4px;
@@ -1177,10 +1196,14 @@
           <label>세부 내용 (선택 · 압축 작성 권장)</label>
           <textarea id="umEdThreadDetail" style="min-height:60px" placeholder="예: 리딩 종료 후 귀가 동행">${e(cur.detail || "")}</textarea>
         </div>
+        <div class="um-field">
+          <label>기한/조건 (선택)</label>
+          <input id="umEdThreadDeadline" value="${e(cur.deadline || "")}" placeholder="예: 오후 2시 리딩 전">
+        </div>
         <div class="um-grid2">
           <div class="um-field">
-            <label>기한/조건 (선택)</label>
-            <input id="umEdThreadDeadline" value="${e(cur.deadline || "")}" placeholder="예: 오후 2시 리딩 전">
+            <label>아는 사람 (쉼표 구분, 선택)</label>
+            <input id="umEdThreadAware" value="${e((Array.isArray(cur.aware) ? cur.aware : []).join(", "))}" placeholder="예: 한비서, 민지">
           </div>
           <div class="um-field">
             <label>모르는 사람 (쉼표 구분, 선택)</label>
@@ -1204,12 +1227,12 @@
     return `
       <div class="um-editor">
         <div class="um-field">
-          <label>관련 인물 (선택)</label>
-          <input id="umEdFactWho" value="${e(cur.who || "")}" placeholder="예: 이도하">
+          <label>특정 인물 전용 태그 (선택 · 공통/관계는 비워 두기)</label>
+          <input id="umEdFactWho" value="${e(cur.who || "")}" placeholder="예: 이도하 (비우면 공통)">
         </div>
         <div class="um-field">
-          <label>인물 정보 / 핵심 사실</label>
-          <textarea id="umEdFactText" style="min-height:66px" placeholder="예: 한정우는 매운 걸 못 먹는다">${e(cur.text || "")}</textarea>
+          <label>핵심 사실</label>
+          <textarea id="umEdFactText" style="min-height:66px" placeholder="예: 이도하는 매운 걸 못 먹는다 / 두 사람은 비밀 연애 중">${e(cur.text || "")}</textarea>
         </div>
         <div class="um-row">
           <div>${f?.id ? `<button type="button" class="um-btn danger" data-act="del-fact" data-id="${e(f.id)}">삭제</button>` : ""}</div>
@@ -1284,7 +1307,6 @@
     const { threads, facts, scenes } = filterByPerson(entry, focusPerson);
 
     const visibleScenes = onlyRecalled ? scenes.filter((s) => recalledSet.has(s.scene_id)) : scenes;
-    const shownFacts = expandFacts ? facts : facts.slice(0, 4);
     const shownScenes = expandScenes ? visibleScenes.slice().reverse() : visibleScenes.slice().reverse().slice(0, 5);
     const recalledInView = scenes.filter((s) => recalledSet.has(s.scene_id)).length;
 
@@ -1304,7 +1326,7 @@
 
     const tipHtml = showCacheTip
       ? `<div class="um-info">
-          <b>진행 중인 일 · 인물 정보</b>는 <b>대화 기록 앞쪽</b>에 고정되어 프롬프트 캐시를 유지합니다.<br>
+          <b>진행 중인 일 · 핵심 사실</b>은 <b>대화 기록 앞쪽</b>에 고정되어 프롬프트 캐시를 유지합니다.<br>
           <b>지난 이야기</b>는 이번 턴과 키워드가 맞을 때만 <b>대화 기록 뒤쪽</b>에 떠올라 캐시가 깨지지 않습니다.<br>
           아무 카드나 누르면 직접 수정·삭제할 수 있어요.
         </div>`
@@ -1340,6 +1362,7 @@
       const metaParts = [];
       if (t.title && t.detail) metaParts.push(`<span>${e(t.detail)}</span>`);
       if (t.deadline) metaParts.push(`<span class="um-meta-chip">◷ ${e(t.deadline)}</span>`);
+      if (Array.isArray(t.aware) && t.aware.length) metaParts.push(`<span class="um-meta-chip aware">✓ 앎: ${e(t.aware.join(", "))}</span>`);
       if (Array.isArray(t.unaware) && t.unaware.length) metaParts.push(`<span class="um-meta-chip secret">🔒 모름: ${e(t.unaware.join(", "))}</span>`);
       return `
         <div class="um-thread-row ${isRes ? "is-resolved" : ""}">
@@ -1366,29 +1389,19 @@
         </div>`;
     }).join("");
 
-    // 2) 인물 정보 (캐릭터 → 페르소나 → 등장인물 → 공통 순으로 묶음 표시)
-    const factGroups = NS.core.groupFactsByPerson(facts, {
-      charName: c?.name || "",
-      personaName: persona?.name || ""
-    });
-    const factPerGroupCap = factGroups.length <= 1 ? 4 : 3;
-    let hiddenFactsCount = 0;
-    const factGroupsHtml = factGroups.map((g) => {
-      const visible = expandFacts ? g.items : g.items.slice(0, factPerGroupCap);
-      if (!expandFacts && g.items.length > factPerGroupCap) hiddenFactsCount += g.items.length - factPerGroupCap;
+    // 2) 핵심 사실 (인물별로 쪼개지 않고 단일 리스트 + 특정 인물 전용만 작은 태그)
+    const mainNames = new Set([String(c?.name || "").trim(), String(persona?.name || "").trim()].filter(Boolean));
+    const factListCap = 8;
+    const shownFacts = expandFacts ? facts : facts.slice(0, factListCap);
+    const hiddenFactsCount = Math.max(0, facts.length - shownFacts.length);
+    const factsHtml = shownFacts.map((f) => {
+      if (editingItem?.type === "fact" && editingItem.id === f.id) return renderFactEditor(f);
+      const who = String(f.who || "").trim();
+      const showTag = who && who !== "공통";
+      const tagCls = mainNames.has(who) ? "um-fact-tag is-main" : "um-fact-tag";
       return `
-        <div class="um-group">
-          <div class="um-subsec-head">
-            <span class="um-subsec-title">${e(g.label)}</span>
-            <span class="um-subsec-count">${g.items.length}</span>
-          </div>
-          ${visible.map((f) => {
-            if (editingItem?.type === "fact" && editingItem.id === f.id) return renderFactEditor(f);
-            return `
-              <div class="um-fact-item" data-act="edit-fact" data-id="${e(f.id)}">
-                <div class="um-fact-text">- ${e(f.text)}</div>
-              </div>`;
-          }).join("")}
+        <div class="um-fact-item" data-act="edit-fact" data-id="${e(f.id)}">
+          <div class="um-fact-text">${showTag ? `<span class="${tagCls}">${e(who)}</span>` : ""}${e(f.text)}</div>
         </div>`;
     }).join("");
 
@@ -1468,18 +1481,18 @@
 
         <section class="um-sec">
           <div class="um-sec-head">
-            <span class="um-sec-title">인물 정보 <span class="um-sec-count">${facts.length}</span></span>
+            <span class="um-sec-title">핵심 사실 <span class="um-sec-count">${facts.length}</span></span>
             <div class="um-sec-actions">
-              ${(hiddenFactsCount > 0 || (expandFacts && factGroups.some((g) => g.items.length > factPerGroupCap)))
+              ${(hiddenFactsCount > 0 || (expandFacts && facts.length > factListCap))
                 ? `<button type="button" class="um-pill-btn" data-act="expand-facts">${expandFacts ? "접기" : `+${hiddenFactsCount}개`}</button>`
                 : ""}
               <button type="button" class="um-pill-btn" data-act="inline-add-fact">＋ 추가</button>
             </div>
           </div>
           ${editingItem?.type === "fact" && editingItem.id === "__new__" ? renderFactEditor(null) : ""}
-          ${factGroups.length
-            ? `<div class="um-thread-groups">${factGroupsHtml}</div>`
-            : (editingItem?.type === "fact" && editingItem.id === "__new__" ? "" : `<div class="um-empty">저장된 인물 정보가 없어요.</div>`)}
+          ${facts.length
+            ? `<div class="um-card">${factsHtml}</div>`
+            : (editingItem?.type === "fact" && editingItem.id === "__new__" ? "" : `<div class="um-empty">저장된 핵심 사실이 없어요.</div>`)}
         </section>
 
         <section class="um-sec">
@@ -1687,6 +1700,7 @@
           ${pendingImport.threads.map((t) => {
             const tags = [
               t.deadline ? `◷ ${e(t.deadline)}` : "",
+              Array.isArray(t.aware) && t.aware.length ? `✓ 앎: ${e(t.aware.join(", "))}` : "",
               Array.isArray(t.unaware) && t.unaware.length ? `🔒 모름: ${e(t.unaware.join(", "))}` : ""
             ].filter(Boolean).join(" · ");
             return `<div class="um-scene-card"><div class="um-scene-title">${e(NS.config.KIND_LABELS[t.kind] || t.kind)} · ${e(t.title)}</div><div class="um-scene-text">${e(t.detail)}${tags ? `<br><span class="um-muted">${tags}</span>` : ""}</div></div>`;
@@ -2237,6 +2251,7 @@
             const title = document.getElementById("umEdThreadTitle")?.value.trim() || "";
             const detail = document.getElementById("umEdThreadDetail")?.value.trim() || "";
             const deadline = document.getElementById("umEdThreadDeadline")?.value.trim() || "";
+            const aware = document.getElementById("umEdThreadAware")?.value.trim() || "";
             const unaware = document.getElementById("umEdThreadUnaware")?.value.trim() || "";
             if (!title && !detail) return showNotice("내용을 입력해 주세요.", true);
             const item = NS.core.normalizeThread({
@@ -2246,6 +2261,7 @@
               title,
               detail,
               deadline,
+              aware,
               unaware
             });
             const next = [...entry.ledger.threads];
