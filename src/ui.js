@@ -16,6 +16,7 @@
   let focusPerson = "__all__";   // "__all__" | name
   let onlyRecalled = false;
   let expandThreads = false;
+  const collapsedThreadKinds = new Set();
   let expandFacts = false;
   let expandScenes = false;
   let showResolved = false;
@@ -553,6 +554,16 @@
         padding: 9px 14px;
         background: #1a1a21;
         border-bottom: 1px solid #2a2a33;
+      }
+      .um-subsec-head.is-toggle {
+        cursor: pointer;
+        user-select: none;
+      }
+      .um-subsec-head.is-toggle:active {
+        background: #23232e;
+      }
+      .um-group.is-collapsed .um-subsec-head {
+        border-bottom: none;
       }
       .um-subsec-title {
         display: inline-flex;
@@ -1454,15 +1465,16 @@
     };
 
     const threadGroupsHtml = nonEmptyGroups.map((g) => {
+      const isCollapsed = collapsedThreadKinds.has(g.kind);
       const visible = expandThreads ? g.items : g.items.slice(0, perGroupCap);
-      if (!expandThreads && g.items.length > perGroupCap) hiddenThreadsCount += g.items.length - perGroupCap;
+      if (!isCollapsed && !expandThreads && g.items.length > perGroupCap) hiddenThreadsCount += g.items.length - perGroupCap;
       return `
-        <div class="um-group">
-          <div class="um-subsec-head">
+        <div class="um-group${isCollapsed ? " is-collapsed" : ""}">
+          <div class="um-subsec-head is-toggle" data-act="toggle-thread-kind" data-kind="${e(g.kind)}" role="button" aria-expanded="${isCollapsed ? "false" : "true"}">
             <span class="um-subsec-title"><span class="um-kind-badge ${e(g.kind)}" style="margin-right:0">${e(g.label)}</span></span>
-            <span class="um-subsec-count">${g.items.length}</span>
+            <span class="um-subsec-count">${g.items.length} ${isCollapsed ? "›" : "⌄"}</span>
           </div>
-          ${visible.map(renderThreadRow).join("")}
+          ${isCollapsed ? "" : visible.map(renderThreadRow).join("")}
         </div>`;
     }).join("");
 
@@ -2204,6 +2216,14 @@
           if (act === "toggle-tip") { showCacheTip = !showCacheTip; return renderModal(); }
           if (act === "toggle-recalled") { onlyRecalled = !onlyRecalled; return renderModal(); }
           if (act === "expand-threads") { expandThreads = !expandThreads; return renderModal(); }
+          if (act === "toggle-thread-kind") {
+            const k = el.dataset.kind || "";
+            if (k) {
+              if (collapsedThreadKinds.has(k)) collapsedThreadKinds.delete(k);
+              else collapsedThreadKinds.add(k);
+            }
+            return renderModal();
+          }
           if (act === "expand-facts") { expandFacts = !expandFacts; return renderModal(); }
           if (act === "expand-scenes") { expandScenes = !expandScenes; return renderModal(); }
           if (act === "toggle-master") {
@@ -2671,6 +2691,9 @@
               } else {
                 statusMessage = "";
               }
+            } catch (err) {
+              statusMessage = `중지됨: ${err?.message || "네트워크 오류"} (완료 구간까지 저장됨 — 다시 누르면 이어서 진행돼요)`;
+              showNotice(err?.message || "작업 중 오류가 발생했어요.", true);
             } finally {
               foldBusy = false;
               renderModal();

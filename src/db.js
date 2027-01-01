@@ -79,7 +79,7 @@
             .select("scene_id, title, summary, time_label, place, events, keywords, start_index, end_index, source, created_at, updated_at")
             .eq("user_id", userId)
             .eq("chat_id", String(chatId))
-            .order("end_index", { ascending: true, nullsFirst: false })
+            .order("end_index", { ascending: true, nullsFirst: true })
             .order("created_at", { ascending: true })
         ]);
 
@@ -170,8 +170,8 @@
     const map = new Map(entry.scenes.map((x) => [x.scene_id, x]));
     for (const s of normalized) map.set(s.scene_id, s);
     entry.scenes = [...map.values()].sort((a, b) => {
-      const ae = a.end_index == null ? Number.MAX_SAFE_INTEGER : a.end_index;
-      const be = b.end_index == null ? Number.MAX_SAFE_INTEGER : b.end_index;
+      const ae = a.end_index == null ? -1 : a.end_index;
+      const be = b.end_index == null ? -1 : b.end_index;
       if (ae !== be) return ae - be;
       return String(a.created_at || "").localeCompare(String(b.created_at || ""));
     });

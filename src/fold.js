@@ -411,19 +411,66 @@ OOC나 메타 대화((OOC: ...), [OOC: ...])는 무시해.
     let stopped = false;
     let lastReason = "";
 
+    const isTransientError = (err) => {
+      const msg = String(err?.message || err || "");
+      return /failed to fetch|network|load failed|fetch|timeout|econn|429|500|502|503|504|rate limit|overloaded/i.test(msg);
+    };
+    const waitRetryDelay = (ms) => new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(t);
+        if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVis);
+        resolve();
+      };
+      const onVis = () => {
+        if (typeof document !== "undefined" && !document.hidden) {
+          setTimeout(finish, 800);
+        }
+      };
+      const waitMs = (typeof document !== "undefined" && document.hidden) ? 90000 : ms;
+      const t = setTimeout(finish, waitMs);
+      if (typeof document !== "undefined" && document.hidden) {
+        document.addEventListener("visibilitychange", onVis);
+      }
+    });
+
     while (batches < 200) {
       if (stopRequests.has(chatId)) {
         stopped = true;
         break;
       }
-      const res = await runFoldIfNeeded(chara, chat, {
-        manual: true,
-        silent: true,
-        skipBeforeIndex,
-        onStatus: (msg) => options.onStatus?.(`${batches + 1}번째 배치 · ${msg}`)
-      });
-      if (!res.ran) {
-        lastReason = res.reason;
+      let res = null;
+      let lastErr = null;
+      for (let attempt = 0; attempt <= 2; attempt++) {
+        if (stopRequests.has(chatId)) {
+          stopped = true;
+          break;
+        }
+        try {
+          res = await runFoldIfNeeded(chara, chat, {
+            manual: true,
+            silent: true,
+            skipBeforeIndex,
+            onStatus: (msg) => options.onStatus?.(`${batches + 1}번째 배치 · ${msg}`)
+          });
+          lastErr = null;
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (attempt < 2 && isTransientError(err)) {
+            options.onStatus?.(`${batches + 1}번째 배치 · 일시 끊김 감지, 자동 재시도 중… (${attempt + 1}/2)`);
+            await waitRetryDelay(2500 * (attempt + 1));
+            continue;
+          }
+          break;
+        }
+      }
+      if (stopped) break;
+      if (lastErr) throw lastErr;
+      if (!res || !res.ran) {
+        lastReason = res?.reason || "";
         break;
       }
       batches++;
