@@ -1466,17 +1466,16 @@
 
     const threadGroupsHtml = nonEmptyGroups.map((g) => {
       const isCollapsed = collapsedThreadKinds.has(g.kind);
-      const visible = expandThreads ? g.items : g.items.slice(0, perGroupCap);
-      if (!isCollapsed && !expandThreads && g.items.length > perGroupCap) hiddenThreadsCount += g.items.length - perGroupCap;
       return `
         <div class="um-group${isCollapsed ? " is-collapsed" : ""}">
           <div class="um-subsec-head is-toggle" data-act="toggle-thread-kind" data-kind="${e(g.kind)}" role="button" aria-expanded="${isCollapsed ? "false" : "true"}">
             <span class="um-subsec-title"><span class="um-kind-badge ${e(g.kind)}" style="margin-right:0">${e(g.label)}</span></span>
             <span class="um-subsec-count">${g.items.length} ${isCollapsed ? "›" : "⌄"}</span>
           </div>
-          ${isCollapsed ? "" : visible.map(renderThreadRow).join("")}
+          ${isCollapsed ? "" : g.items.map(renderThreadRow).join("")}
         </div>`;
     }).join("");
+    const allKindsCollapsed = nonEmptyGroups.length > 0 && nonEmptyGroups.every((g) => collapsedThreadKinds.has(g.kind));
 
     // 2) 전체 탭의 기타 메모 (이전 600턴 요약 등에서 메인 캐릭터/페르소나 외로 분류된 기존 항목 보존용)
     const legacyFacts = facts.filter((f) => !mainNames.has(String(f.who || "").trim()));
@@ -1556,8 +1555,8 @@
             <span class="um-sec-title">진행 중인 일 <span class="um-sec-count">${threads.length}</span></span>
             <div class="um-sec-actions">
               <button type="button" class="um-pill-btn ${showResolved ? "active" : ""}" data-act="toggle-resolved">${showResolved ? "해결됨 숨김" : "해결됨"}</button>
-              ${(hiddenThreadsCount > 0 || (expandThreads && nonEmptyGroups.some((g) => g.items.length > perGroupCap)))
-                ? `<button type="button" class="um-pill-btn" data-act="expand-threads">${expandThreads ? "접기" : `+${hiddenThreadsCount}개`}</button>`
+              ${nonEmptyGroups.length
+                ? `<button type="button" class="um-pill-btn" data-act="expand-threads">${allKindsCollapsed ? "전체 펼침" : "전체 접기"}</button>`
                 : ""}
               <button type="button" class="um-pill-btn" data-act="inline-add-thread">＋ 추가</button>
             </div>
@@ -2215,7 +2214,14 @@
           if (act === "retry-load") { await NS.db.ensureLoaded(ch.id, { force: true }); return renderModal(); }
           if (act === "toggle-tip") { showCacheTip = !showCacheTip; return renderModal(); }
           if (act === "toggle-recalled") { onlyRecalled = !onlyRecalled; return renderModal(); }
-          if (act === "expand-threads") { expandThreads = !expandThreads; return renderModal(); }
+          if (act === "expand-threads") {
+            const kinds = NS.core.THREAD_GROUP_ORDER || ["pending", "secret", "state", "promise", "emotion"];
+            const activeKinds = kinds.filter((k) => (entry.ledger.threads || []).some((t) => (showResolved || t.status !== "resolved") && (kinds.includes(t.kind) ? t.kind : "pending") === k));
+            const allCollapsed = activeKinds.length > 0 && activeKinds.every((k) => collapsedThreadKinds.has(k));
+            if (allCollapsed) collapsedThreadKinds.clear();
+            else activeKinds.forEach((k) => collapsedThreadKinds.add(k));
+            return renderModal();
+          }
           if (act === "toggle-thread-kind") {
             const k = el.dataset.kind || "";
             if (k) {
