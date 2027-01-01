@@ -9,7 +9,10 @@
 
 출력 JSON 형식:
 {
-  "add_facts": [{ "who": "인물명(선택)", "text": "새로 추가할 사실" }],
+  "add_relations": [{ "a": "인물A", "b": "인물B", "dir": "two|one", "label": "관계 설명" }],
+  "update_relations": [{ "id": "기존 relation id", "a": "...", "b": "...", "dir": "two|one", "label": "..." }],
+  "delete_relation_ids": ["삭제할 relation id"],
+  "add_facts": [{ "who": "메인 캐릭터명 또는 페르소나명", "text": "새로 추가할 개인 사실" }],
   "update_facts": [{ "id": "기존 fact id", "who": "수정할 인물명", "text": "수정된 사실 문장" }],
   "delete_fact_ids": ["삭제할 fact id"],
   "add_threads": [{ "kind": "promise|emotion|secret|pending|state", "title": "제목", "detail": "내용", "deadline": "기한/조건(선택)", "aware": ["아는 인물(선택)"], "unaware": ["모르는 인물(선택)"] }],
@@ -48,6 +51,7 @@
     const factsJson = (entry.ledger.facts || []).slice(0, 80).map((f) => ({
       id: f.id, who: f.who, text: f.text
     }));
+    const relationsJson = (entry.ledger.settings?.relations || []).slice(0, 60);
 
     // 관련 장면 우선 선택 + 최근 장면 일부 포함
     const matchedScenes = NS.recall.fastRecall(entry.scenes, entry.ledger, [], rawText, { maxRecallScenes: 8, minRecallScore: 0.8 }).map((x) => x.scene);
@@ -76,7 +80,7 @@
         { role: "system", content: CORRECT_PROMPT },
         {
           role: "user",
-          content: `${focusLine}【사용자 수정 지시】\n${rawText}\n\n【현재 진행 중인 일 (threads)】\n${JSON.stringify(threadsJson)}\n\n【현재 인물 정보 (facts)】\n${JSON.stringify(factsJson)}\n\n【관련/최근 지난 이야기 (scenes)】\n${JSON.stringify(scenesJson)}`
+          content: `${focusLine}【사용자 수정 지시】\n${rawText}\n\n【현재 관계 (relations)】\n${JSON.stringify(relationsJson)}\n\n【현재 진행 중인 일 (threads)】\n${JSON.stringify(threadsJson)}\n\n【현재 인물 정보 (facts)】\n${JSON.stringify(factsJson)}\n\n【관련/최근 지난 이야기 (scenes)】\n${JSON.stringify(scenesJson)}`
         }
       ],
       maxTokens: 4000,
@@ -86,6 +90,27 @@
     const { genId, normalizeFact, normalizeThread, normalizeScene } = NS.core;
 
     let changed = 0;
+
+    // 0) Relations
+    let nextRelations = Array.isArray(entry.ledger.settings?.relations)
+      ? entry.ledger.settings.relations.map((r) => ({ ...r }))
+      : [];
+    const delRelIds = new Set((Array.isArray(patch?.delete_relation_ids) ? patch.delete_relation_ids : []).map(String));
+    if (delRelIds.size) {
+      const before = nextRelations.length;
+      nextRelations = nextRelations.filter((r) => !delRelIds.has(String(r.id)));
+      changed += Math.max(0, before - nextRelations.length);
+    }
+    for (const ur of (Array.isArray(patch?.update_relations) ? patch.update_relations : [])) {
+      const idx = nextRelations.findIndex((r) => String(r.id) === String(ur?.id));
+      if (idx < 0) continue;
+      const clean = NS.core.normalizeRelation({ ...nextRelations[idx], ...ur, id: nextRelations[idx].id });
+      if (clean) { nextRelations[idx] = clean; changed++; }
+    }
+    for (const ar of (Array.isArray(patch?.add_relations) ? patch.add_relations : [])) {
+      const clean = NS.core.normalizeRelation({ ...ar, id: genId("rl") });
+      if (clean) { nextRelations.push(clean); changed++; }
+    }
 
     // 1) Facts
     let nextFacts = [...(entry.ledger.facts || [])];
@@ -180,7 +205,7 @@
     await NS.db.saveLedger(chatId, {
       threads: nextThreads,
       facts: nextFacts,
-      settings: entry.ledger.settings
+      settings: { ...(entry.ledger.settings || {}), relations: nextRelations }
     });
 
     const summaryMsg = String(patch?.message || "").trim() || (changed > 0 ? `기억 ${changed}건을 반영했어요.` : "바꿀 내용을 찾지 못했어요.");

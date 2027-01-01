@@ -1115,9 +1115,9 @@
   }
 
   // ---------------------------------------------------------
-  // 인물 목록 추출 (전체 / 페르소나 / 캐릭터 / 등장인물)
+  // 인물 목록 추출 (중복·난립 방지: 전체 / 페르소나 / 캐릭터 3개 고정)
   // ---------------------------------------------------------
-  function buildPeopleList(c, persona, entry) {
+  function buildPeopleList(c, persona) {
     const out = [];
     const seen = new Set();
     const add = (name, role, img) => {
@@ -1128,35 +1128,50 @@
     };
     if (persona?.name) add(persona.name, "페르소나", persona.image || persona.avatar || "");
     if (c?.name) add(c.name, "캐릭터", c.image || "");
-
-    const counts = new Map();
-    const bump = (raw) => {
-      const n = String(raw || "").trim();
-      if (!n || n.length > 10 || seen.has(n)) return;
-      counts.set(n, (counts.get(n) || 0) + 1);
-    };
-    for (const f of (entry?.ledger?.facts || [])) if (f.who) bump(f.who);
-    const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12);
-    for (const [n] of ranked) add(n, "등장인물", "");
     return out;
   }
 
-  function matchesPerson(text, person) {
-    if (!person || person === "__all__") return true;
-    return String(text || "").includes(person);
+  function renderRelationEditor(r, defaultA = "") {
+    const e = NS.core.escapeHtml;
+    const cur = r || { a: defaultA || "", b: "", dir: "two", label: "" };
+    return `
+      <div class="um-editor">
+        <div class="um-grid2">
+          <div class="um-field">
+            <label>인물 A</label>
+            <input id="umEdRelA" value="${e(cur.a || "")}" placeholder="예: 이도하">
+          </div>
+          <div class="um-field">
+            <label>인물 B</label>
+            <input id="umEdRelB" value="${e(cur.b || "")}" placeholder="예: 차유건">
+          </div>
+        </div>
+        <div class="um-field">
+          <label>방향</label>
+          <select id="umEdRelDir">
+            <option value="two" ${cur.dir !== "one" ? "selected" : ""}>쌍방 (A ↔ B)</option>
+            <option value="one" ${cur.dir === "one" ? "selected" : ""}>일방 (A → B)</option>
+          </select>
+        </div>
+        <div class="um-field">
+          <label>관계 설명 (호칭·태도·거리감)</label>
+          <input id="umEdRelLabel" value="${e(cur.label || "")}" placeholder="예: 비밀 연애·동거 / 경계 중">
+        </div>
+        <div class="um-row">
+          <div>${r?.id ? `<button type="button" class="um-btn danger" data-act="del-relation" data-id="${e(r.id)}">삭제</button>` : ""}</div>
+          <div style="display:flex;gap:6px">
+            <button type="button" class="um-btn" data-act="cancel-edit">취소</button>
+            <button type="button" class="um-btn primary" data-act="save-relation" data-id="${e(r?.id || "")}">저장</button>
+          </div>
+        </div>
+      </div>`;
   }
 
   function filterByPerson(entry, person) {
-    const threads = (entry.ledger.threads || []).filter((t) =>
-      (showResolved || t.status !== "resolved") && matchesPerson(`${t.title} ${t.detail}`, person)
-    );
-    const facts = (entry.ledger.facts || []).filter((f) =>
-      matchesPerson(`${f.who} ${f.text}`, person)
-    );
-    const scenes = (entry.scenes || []).filter((s) =>
-      matchesPerson(`${s.title} ${s.place} ${s.summary} ${(s.events || []).join(" ")} ${(s.keywords || []).join(" ")}`, person)
-    );
-    return { threads, facts, scenes };
+    const threads = (entry.ledger.threads || []).filter((t) => (showResolved || t.status !== "resolved"));
+    const facts = Array.isArray(entry.ledger.facts) ? entry.ledger.facts : [];
+    const scenes = Array.isArray(entry.scenes) ? entry.scenes : [];
+    return { threads, facts, scenes, person };
   }
 
   function getRecalledSet(entry, ch) {
@@ -1298,13 +1313,15 @@
   // ---------------------------------------------------------
   function renderMemoryView(c, ch, persona, entry) {
     const e = NS.core.escapeHtml;
-    const people = buildPeopleList(c, persona, entry);
+    const people = buildPeopleList(c, persona);
     if (focusPerson !== "__all__" && !people.some((p) => p.name === focusPerson)) {
       focusPerson = "__all__";
     }
     const currentPersonObj = people.find((p) => p.name === focusPerson) || null;
     const recalledSet = getRecalledSet(entry, ch);
     const { threads, facts, scenes } = filterByPerson(entry, focusPerson);
+    const relations = Array.isArray(entry.ledger.settings?.relations) ? entry.ledger.settings.relations : [];
+    const mainNames = new Set([String(c?.name || "").trim(), String(persona?.name || "").trim()].filter(Boolean));
 
     const visibleScenes = onlyRecalled ? scenes.filter((s) => recalledSet.has(s.scene_id)) : scenes;
     const shownScenes = expandScenes ? visibleScenes.slice().reverse() : visibleScenes.slice().reverse().slice(0, 5);
@@ -1326,20 +1343,80 @@
 
     const tipHtml = showCacheTip
       ? `<div class="um-info">
-          <b>진행 중인 일 · 핵심 사실</b>은 <b>대화 기록 앞쪽</b>에 고정되어 프롬프트 캐시를 유지합니다.<br>
-          <b>지난 이야기</b>는 이번 턴과 키워드가 맞을 때만 <b>대화 기록 뒤쪽</b>에 떠올라 캐시가 깨지지 않습니다.<br>
-          아무 카드나 누르면 직접 수정·삭제할 수 있어요.
+          <b>전체</b>: 관계 · 진행 중인 일(비밀 앎/모름 포함) · 지난 이야기만 모아 봅니다.<br>
+          <b>캐릭터 / 페르소나</b>: 각자 고유 정보와 본인 관계만 깔끔하게 보여 줘요(중복 저장 없음).<br>
+          아무 항목이나 누르면 바로 수정·삭제할 수 있어요.
         </div>`
       : "";
 
-    const personHeadHtml = currentPersonObj
-      ? `<div class="um-person-head">
-          <div class="um-person-head-title">${e(currentPersonObj.name)} <span class="um-person-role">${e(currentPersonObj.role)}</span></div>
-          ${currentPersonObj.role === "등장인물"
-            ? `<button type="button" class="um-pill-btn" style="border-color:#7e3a4e;color:#ffb8c9;background:#341c25" data-act="del-person" data-name="${e(currentPersonObj.name)}">삭제</button>`
-            : ""}
-        </div>`
-      : "";
+    const renderRelationListHtml = (list, defaultA = "") => {
+      const rows = list.map((r) => {
+        if (editingItem?.type === "relation" && editingItem.id === r.id) return renderRelationEditor(r, defaultA);
+        const arrow = r.dir === "one" ? "→" : "↔";
+        return `
+          <div class="um-fact-item" data-act="edit-relation" data-id="${e(r.id)}">
+            <div class="um-fact-text"><b>${e(r.a)} ${arrow} ${e(r.b)}</b> <span style="color:#b8b8c9">· ${e(r.label)}</span></div>
+          </div>`;
+      }).join("");
+      return rows;
+    };
+
+    // 캐릭터/페르소나 탭 전용 뷰 (전체 메뉴 완전 제외 · 본인 정보 + 본인 관계만)
+    if (currentPersonObj) {
+      const pName = currentPersonObj.name;
+      const myFacts = facts.filter((f) => String(f.who || "").trim() === pName);
+      const myRelations = relations.filter((r) => String(r.a || "").trim() === pName || String(r.b || "").trim() === pName);
+      const myFactsHtml = myFacts.map((f) => {
+        if (editingItem?.type === "fact" && editingItem.id === f.id) return renderFactEditor(f);
+        return `
+          <div class="um-fact-item" data-act="edit-fact" data-id="${e(f.id)}">
+            <div class="um-fact-text">${e(f.text)}</div>
+          </div>`;
+      }).join("");
+      const myRelHtml = renderRelationListHtml(myRelations, pName);
+      const pPlaceholder = `예) ${pName}는 매운 걸 못 먹어 / ${pName}↔○○ 관계`;
+      return `
+        ${peopleHtml}
+        <div class="um-scroll">
+          ${tipHtml}
+          <section class="um-sec">
+            <div class="um-sec-head">
+              <span class="um-sec-title">${e(pName)} 정보 <span class="um-sec-count">${myFacts.length}</span></span>
+              <div class="um-sec-actions">
+                <button type="button" class="um-pill-btn" data-act="inline-add-fact">＋ 추가</button>
+              </div>
+            </div>
+            ${editingItem?.type === "fact" && editingItem.id === "__new__" ? renderFactEditor(null) : ""}
+            ${myFacts.length
+              ? `<div class="um-card">${myFactsHtml}</div>`
+              : (editingItem?.type === "fact" && editingItem.id === "__new__" ? "" : `<div class="um-empty">${e(pName)}의 개인 설정·습관·건강 같은 정보가 아직 없어요.</div>`)}
+          </section>
+
+          <section class="um-sec">
+            <div class="um-sec-head">
+              <span class="um-sec-title">${e(pName)}의 관계 <span class="um-sec-count">${myRelations.length}</span></span>
+              <div class="um-sec-actions">
+                <button type="button" class="um-pill-btn" data-act="inline-add-relation">＋ 추가</button>
+              </div>
+            </div>
+            ${editingItem?.type === "relation" && editingItem.id === "__new__" ? renderRelationEditor(null, pName) : ""}
+            ${myRelations.length
+              ? `<div class="um-card">${myRelHtml}</div>`
+              : (editingItem?.type === "relation" && editingItem.id === "__new__" ? "" : `<div class="um-empty">${e(pName)}와 연결된 관계가 아직 없어요. (저장소는 전체 탭의 관계와 같아요)</div>`)}
+          </section>
+        </div>
+
+        <div class="um-fix-bar">
+          <div class="um-fix-label">틀렸거나 빠진 게 있으면 알려 주세요</div>
+          <div class="um-fix-capsule">
+            <input type="text" id="umQuickFixInput" class="um-fix-input" placeholder="${e(pPlaceholder)}" ${correctBusy ? "disabled" : ""} autocomplete="off">
+            <button type="button" id="umQuickFixBtn" class="um-fix-send ready" data-act="quick-fix" ${correctBusy ? "disabled" : ""} title="적용">${correctBusy ? "…" : "↑"}</button>
+          </div>
+        </div>
+      `;
+    }
+
+    const personHeadHtml = "";
 
     // 1) 진행 중인 일 (종류별 묶음 표시: 미해결 일 / 비밀·단서 / 현재 상태 / 약속 / 감정)
     const groupOrder = NS.core.THREAD_GROUP_ORDER || ["pending", "secret", "state", "promise", "emotion"];
@@ -1389,21 +1466,21 @@
         </div>`;
     }).join("");
 
-    // 2) 핵심 사실 (인물별로 쪼개지 않고 단일 리스트 + 특정 인물 전용만 작은 태그)
-    const mainNames = new Set([String(c?.name || "").trim(), String(persona?.name || "").trim()].filter(Boolean));
+    // 2) 전체 탭의 기타 메모 (이전 600턴 요약 등에서 메인 캐릭터/페르소나 외로 분류된 기존 항목 보존용)
+    const legacyFacts = facts.filter((f) => !mainNames.has(String(f.who || "").trim()));
     const factListCap = 8;
-    const shownFacts = expandFacts ? facts : facts.slice(0, factListCap);
-    const hiddenFactsCount = Math.max(0, facts.length - shownFacts.length);
+    const shownFacts = expandFacts ? legacyFacts : legacyFacts.slice(0, factListCap);
+    const hiddenFactsCount = Math.max(0, legacyFacts.length - shownFacts.length);
     const factsHtml = shownFacts.map((f) => {
       if (editingItem?.type === "fact" && editingItem.id === f.id) return renderFactEditor(f);
       const who = String(f.who || "").trim();
       const showTag = who && who !== "공통";
-      const tagCls = mainNames.has(who) ? "um-fact-tag is-main" : "um-fact-tag";
       return `
         <div class="um-fact-item" data-act="edit-fact" data-id="${e(f.id)}">
-          <div class="um-fact-text">${showTag ? `<span class="${tagCls}">${e(who)}</span>` : ""}${e(f.text)}</div>
+          <div class="um-fact-text">${showTag ? `<span class="um-fact-tag">${e(who)}</span>` : ""}${e(f.text)}</div>
         </div>`;
     }).join("");
+    const allRelHtml = renderRelationListHtml(relations, c?.name || "");
 
     // 3) 지난 이야기 (키워드 검색 필터 지원)
     const sf = sceneFilter.trim().toLowerCase();
@@ -1481,19 +1558,30 @@
 
         <section class="um-sec">
           <div class="um-sec-head">
-            <span class="um-sec-title">핵심 사실 <span class="um-sec-count">${facts.length}</span></span>
+            <span class="um-sec-title">관계 <span class="um-sec-count">${relations.length}</span></span>
             <div class="um-sec-actions">
-              ${(hiddenFactsCount > 0 || (expandFacts && facts.length > factListCap))
-                ? `<button type="button" class="um-pill-btn" data-act="expand-facts">${expandFacts ? "접기" : `+${hiddenFactsCount}개`}</button>`
-                : ""}
-              <button type="button" class="um-pill-btn" data-act="inline-add-fact">＋ 추가</button>
+              <button type="button" class="um-pill-btn" data-act="inline-add-relation">＋ 추가</button>
             </div>
           </div>
-          ${editingItem?.type === "fact" && editingItem.id === "__new__" ? renderFactEditor(null) : ""}
-          ${facts.length
-            ? `<div class="um-card">${factsHtml}</div>`
-            : (editingItem?.type === "fact" && editingItem.id === "__new__" ? "" : `<div class="um-empty">저장된 핵심 사실이 없어요.</div>`)}
+          ${editingItem?.type === "relation" && editingItem.id === "__new__" ? renderRelationEditor(null, c?.name || "") : ""}
+          ${relations.length
+            ? `<div class="um-card">${allRelHtml}</div>`
+            : (editingItem?.type === "relation" && editingItem.id === "__new__" ? "" : `<div class="um-empty">아직 정리된 관계가 없어요. [＋ 추가] 또는 하단 입력창으로 추가할 수 있어요.</div>`)}
         </section>
+
+        ${legacyFacts.length ? `
+        <section class="um-sec">
+          <div class="um-sec-head">
+            <span class="um-sec-title">기타 메모 (이전 분류) <span class="um-sec-count">${legacyFacts.length}</span></span>
+            <div class="um-sec-actions">
+              ${(hiddenFactsCount > 0 || (expandFacts && legacyFacts.length > factListCap))
+                ? `<button type="button" class="um-pill-btn" data-act="expand-facts">${expandFacts ? "접기" : `+${hiddenFactsCount}개`}</button>`
+                : ""}
+            </div>
+          </div>
+          <div class="um-card">${factsHtml}</div>
+          <div class="um-muted" style="padding:0 2px">이전에 가져온 항목 중 인물 탭에 속하지 않는 기록이에요. 눌러서 캐릭터·페르소나 이름으로 옮기거나 삭제할 수 있어요.</div>
+        </section>` : ""}
 
         <section class="um-sec">
           <div class="um-sec-head">
@@ -1695,7 +1783,8 @@
       if (pendingImport) {
         return `<div class="um-scroll is-tab-top">
           ${backBtn}
-          <div class="um-info">분류 완료! <b>장면 ${pendingImport.scenes.length}</b> · <b>진행 중인 일 ${pendingImport.threads.length}</b> · <b>인물 정보 ${pendingImport.facts.length}</b>${pendingImport.salvaged ? `<br><span style="color:#ffd88a">※ 응답 일부가 잘렸거나 JSON 문법 오류가 있어, 완성된 항목만 안전하게 복구했습니다.</span>` : ""}</div>
+          <div class="um-info">분류 완료! <b>장면 ${pendingImport.scenes.length}</b> · <b>관계 ${(pendingImport.relations || []).length}</b> · <b>진행 중인 일 ${pendingImport.threads.length}</b> · <b>개인 사실 ${pendingImport.facts.length}</b>${pendingImport.salvaged ? `<br><span style="color:#ffd88a">※ 응답 일부가 잘렸거나 JSON 문법 오류가 있어, 완성된 항목만 안전하게 복구했습니다.</span>` : ""}</div>
+          ${(pendingImport.relations || []).map((r) => `<div class="um-scene-card"><div class="um-scene-title">관계 · ${e(r.a)} ${r.dir === "one" ? "→" : "↔"} ${e(r.b)}</div><div class="um-scene-text">${e(r.label)}</div></div>`).join("")}
           ${pendingImport.scenes.map((sc) => `<div class="um-scene-card"><div class="um-scene-title">${e(sc.title)}</div><div class="um-scene-text">${e(sc.summary)}</div></div>`).join("")}
           ${pendingImport.threads.map((t) => {
             const tags = [
@@ -2125,6 +2214,7 @@
             return renderModal();
           }
           if (act === "inline-add-thread") { editingItem = { type: "thread", id: "__new__" }; return renderModal(); }
+          if (act === "inline-add-relation") { editingItem = { type: "relation", id: "__new__" }; return renderModal(); }
           if (act === "inline-add-fact") { editingItem = { type: "fact", id: "__new__" }; return renderModal(); }
           if (act === "inline-add-scene") { editingItem = { type: "scene", id: "__new__" }; return renderModal(); }
           if (act === "toggle-resolved") { showResolved = !showResolved; return renderModal(); }
@@ -2234,6 +2324,7 @@
 
           // 편집 열기
           if (act === "edit-thread") { editingItem = { type: "thread", id }; return renderModal(); }
+          if (act === "edit-relation") { editingItem = { type: "relation", id }; return renderModal(); }
           if (act === "edit-fact") { editingItem = { type: "fact", id }; return renderModal(); }
           if (act === "edit-scene") { editingItem = { type: "scene", id }; return renderModal(); }
 
@@ -2277,6 +2368,32 @@
             return confirmAction("이 항목을 삭제할까요?", async () => {
               const next = entry.ledger.threads.filter((x) => x.id !== id);
               await NS.db.saveLedger(ch.id, { ...entry.ledger, threads: next });
+              editingItem = null;
+              renderModal();
+            }, true);
+          }
+
+          // Relation 저장/삭제
+          if (act === "save-relation") {
+            const a = document.getElementById("umEdRelA")?.value.trim() || "";
+            const b = document.getElementById("umEdRelB")?.value.trim() || "";
+            const dir = document.getElementById("umEdRelDir")?.value === "one" ? "one" : "two";
+            const label = document.getElementById("umEdRelLabel")?.value.trim() || "";
+            if (!a || !b || !label) return showNotice("인물 A, 인물 B, 관계 설명을 모두 입력해 주세요.", true);
+            const item = NS.core.normalizeRelation({ id: id || NS.core.genId("rl"), a, b, dir, label });
+            const prev = Array.isArray(entry.ledger.settings?.relations) ? [...entry.ledger.settings.relations] : [];
+            const idx = prev.findIndex((x) => x.id === item.id);
+            if (idx >= 0) prev[idx] = item; else prev.push(item);
+            await NS.db.saveLedger(ch.id, { ...entry.ledger, settings: { ...(entry.ledger.settings || {}), relations: prev } });
+            editingItem = null;
+            showNotice("관계를 저장했어요.");
+            return renderModal();
+          }
+          if (act === "del-relation") {
+            return confirmAction("이 관계를 삭제할까요?", async () => {
+              const prev = Array.isArray(entry.ledger.settings?.relations) ? entry.ledger.settings.relations : [];
+              const next = prev.filter((x) => x.id !== id);
+              await NS.db.saveLedger(ch.id, { ...entry.ledger, settings: { ...(entry.ledger.settings || {}), relations: next } });
               editingItem = null;
               renderModal();
             }, true);

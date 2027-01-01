@@ -36,10 +36,18 @@ OOC나 메타 대화((OOC: ...), [OOC: ...])는 무시해.
     }
   ],
   "resolved_thread_ids": ["이번 대화로 끝났거나 풀린 기존 장부 id"],
+  "relations": [
+    {
+      "a": "인물A",
+      "b": "인물B",
+      "dir": "two | one",
+      "label": "관계·호칭·태도 초압축 (예: 비밀 연애·동거 / 목격 후 비밀 유지)"
+    }
+  ],
   "new_facts": [
     {
-      "who": "관련 인물 (없으면 빈 문자열)",
-      "text": "계속 유효한 핵심 사실 (조사·어미 생략)"
+      "who": "메인 캐릭터명 또는 페르소나명 (그 개인 사실일 때만)",
+      "text": "계속 유효한 개인 설정·습관·건강·성향 (조사·어미 생략)"
     }
   ],
   "place_notes": [{ "name": "장소명", "detail": "특징·변화 초압축 (선택)" }],
@@ -57,7 +65,12 @@ OOC나 메타 대화((OOC: ...), [OOC: ...])는 무시해.
 - scenes는 장소·시간·화제가 바뀔 때 1~3개 정도로 자연스럽게 나눠.
 - 이미 지나가서 끝난 사건·대화는 scenes에만 넣고 new_threads에는 넣지 마.
 - new_threads는 앞으로도 기억해야 할 약속·감정·비밀·미해결 일·유지 상태만 엄선해.
-- new_facts는 인물별로 억지로 쪼개지 마! 공통 사실·관계·배경·조연 관련 내용은 who를 빈 문자열("")로 두고 한 줄로 써. 메인 캐릭터나 페르소나 한 명에게만 딱 해당하는 개인 사실(습관·알레르기·건강·개인 설정 등)일 때만 who에 그 이름을 넣어.
+- 중복 금지 원칙(매우 중요):
+  · 이미 끝난 사건/에피소드 → scenes에만.
+  · 인물 사이의 관계·호칭·거리감·태도 → relations에만 (dir: 쌍방이면 "two", 일방이면 "one").
+  · 아직 진행 중인 약속·감정·비밀·미해결 일·유지 상태 → new_threads에만.
+  · 메인 캐릭터나 페르소나 한 명에게만 해당하는 지속 개인 사실(습관·취향·건강·과거·약점 등) → new_facts에만 (who는 정확히 그 이름).
+  · 조연의 개인정보나 공통 배경을 new_facts에 인물별로 쪼개 넣지 마.
 - secret/중요 사실(예: 비밀 연애·정체·거짓말)에서 특정 인물이 아는지/모르는지가 중요하면 aware(아는 사람)·unaware(모르는 사람) 배열에 명시해(메타 지식 방지).
 - recollections는 잠들었거나 술·열·부재 등으로 기억이 흐릿하거나(partial) 못 하는(none) 인물이 있거나, 입장 차가 클 때만 적어.
 - trackers 날짜(date) 표기 통일: D-N/D+N은 날짜만(예: 24/1/10), N일째는 '날짜부터'(예: 24/5/16부터), 기한·기간은 '시작~끝'(예: 24/5/16~24/5/23)으로 적어.
@@ -135,6 +148,16 @@ OOC나 메타 대화((OOC: ...), [OOC: ...])는 무시해.
       }
       return out;
     };
+    const nextRelations = mergeByKey(
+      prevSettings.relations, parsed?.relations,
+      (x) => {
+        const a = String(x.a || "").toLowerCase().trim();
+        const b = String(x.b || "").toLowerCase().trim();
+        if (!a || !b) return "";
+        return x.dir === "one" ? `1:${a}->${b}` : `2:${[a, b].sort().join("<->")}`;
+      },
+      (r) => NS.core.normalizeRelation(r)
+    );
     const nextPlaces = mergeByKey(
       prevSettings.places, parsed?.place_notes,
       (x) => String(x.name || "").toLowerCase().trim(),
@@ -156,7 +179,7 @@ OOC나 메타 대화((OOC: ...), [OOC: ...])는 무시해.
       (r) => r?.who && r?.text ? { id: genId("nb"), who: String(r.who).trim(), text: String(r.text).trim() } : null
     );
 
-    return { newScenes, threads, facts, extras: { places: nextPlaces, keepsakes: nextKeepsakes, trackers: nextTrackers, notebook: nextNotebook } };
+    return { newScenes, threads, facts, extras: { relations: nextRelations, places: nextPlaces, keepsakes: nextKeepsakes, trackers: nextTrackers, notebook: nextNotebook } };
   }
 
   function isFoldRunning(chatId) {

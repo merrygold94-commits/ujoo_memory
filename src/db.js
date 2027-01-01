@@ -222,6 +222,7 @@
       ...prevSettings,
       hiddenPeople: [],
       chapters: [],
+      relations: [],
       places: [],
       keepsakes: [],
       trackers: [],

@@ -24,6 +24,7 @@
     modelId: "",            // 장면 접기·요약 분류에 사용할 db.connections[].id
     hiddenPeople: [],       // 상단 인물 목록에서 숨긴 이름들
     chapters: [],           // 오래된 장면을 묶은 챕터 목록
+    relations: [],          // 인물 관계도 (단일 저장소 · 전체와 해당 인물 뷰에서 공유 조회)
     places: [],             // 장소 기억
     keepsakes: [],          // 소중한 물건
     trackers: [],           // 날짜·주기 트래커 (D-N, N일째)
@@ -73,6 +74,20 @@
           scene_ids
         };
       }, 60),
+      relations: cleanList(s.relations, (r) => {
+        if (!r || typeof r !== "object") return null;
+        const a = String(r.a || "").trim().slice(0, 40);
+        const b = String(r.b || "").trim().slice(0, 40);
+        const label = String(r.label || "").trim().slice(0, 200);
+        if (!a || !b || !label) return null;
+        return {
+          id: String(r.id || `rl_${Math.random().toString(36).slice(2, 8)}`),
+          a,
+          b,
+          dir: r.dir === "one" ? "one" : "two",
+          label
+        };
+      }, 80),
       places: cleanList(s.places, (p) => {
         if (!p || typeof p !== "object") return null;
         const name = String(p.name || "").trim().slice(0, 60);

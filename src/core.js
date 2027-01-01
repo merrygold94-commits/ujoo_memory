@@ -52,6 +52,21 @@
     };
   }
 
+  function normalizeRelation(raw) {
+    const r = raw && typeof raw === "object" ? raw : {};
+    const a = String(r.a || "").trim().slice(0, 40);
+    const b = String(r.b || "").trim().slice(0, 40);
+    const label = String(r.label || "").trim().slice(0, 200);
+    if (!a || !b || !label) return null;
+    return {
+      id: String(r.id || genId("rl")),
+      a,
+      b,
+      dir: r.dir === "one" ? "one" : "two",
+      label
+    };
+  }
+
   function normalizeQuote(raw) {
     if (!raw) return null;
     if (typeof raw === "string") {
@@ -177,15 +192,56 @@
     }));
   }
 
-  /** 고정 기억 (history 앞 주입 → 종류별·인물별 묶음 + 토큰 절약 압축 형식) */
+  /** 고정 기억 (history 앞 주입 → 중복 없는 단일 구조: 관계 → 캐릭터/페르소나 정보 → 진행·상태) */
   function renderStableMemory(ledger, orderOpts = null) {
     if (!ledger || ledger.settings?.enabled === false) return "";
+    const relations = (Array.isArray(ledger.settings?.relations) ? ledger.settings.relations : [])
+      .filter((r) => r && r.a && r.b && r.label);
     const openThreads = (Array.isArray(ledger.threads) ? ledger.threads : []).filter((t) => t && t.status !== "resolved" && (t.title || t.detail));
     const facts = (Array.isArray(ledger.facts) ? ledger.facts : []).filter((f) => f && f.text);
-    if (!openThreads.length && !facts.length) return "";
+    if (!relations.length && !openThreads.length && !facts.length) return "";
 
     const lines = [];
+    if (relations.length) {
+      lines.push("[관계]");
+      for (const r of relations) {
+        const arrow = r.dir === "one" ? "→" : "↔";
+        lines.push(`- ${r.a} ${arrow} ${r.b}: ${r.label}`);
+      }
+    }
+    if (facts.length) {
+      const charName = String(orderOpts?.charName || "").trim();
+      const personaName = String(orderOpts?.personaName || "").trim();
+      const charFacts = charName ? facts.filter((f) => String(f.who || "").trim() === charName) : [];
+      const personaFacts = personaName && personaName !== charName ? facts.filter((f) => String(f.who || "").trim() === personaName) : [];
+      const otherFacts = facts.filter((f) => {
+        const w = String(f.who || "").trim();
+        return (!charName || w !== charName) && (!personaName || w !== personaName);
+      });
+      if (charFacts.length || personaFacts.length) {
+        if (lines.length) lines.push("");
+        lines.push("[캐릭터·페르소나 정보]");
+        if (charFacts.length) {
+          lines.push(`${charName}:`);
+          for (const f of charFacts) lines.push(`- ${f.text}`);
+        }
+        if (personaFacts.length) {
+          lines.push(`${personaName}:`);
+          for (const f of personaFacts) lines.push(`- ${f.text}`);
+        }
+      }
+      if (otherFacts.length) {
+        if (lines.length) lines.push("");
+        lines.push("[기타 사실]");
+        for (const f of otherFacts) {
+          const w = String(f.who || "").trim();
+          const showTag = w && w !== "공통" && !String(f.text || "").startsWith(w);
+          lines.push(showTag ? `- [${w}] ${f.text}` : `- ${f.text}`);
+        }
+      }
+    }
     if (openThreads.length) {
+      if (lines.length) lines.push("");
       lines.push("[진행·상태]");
       const byKind = new Map();
       for (const k of THREAD_GROUP_ORDER) byKind.set(k, []);
@@ -205,15 +261,6 @@
           if (Array.isArray(t.unaware) && t.unaware.length) tags.push(`모름:${t.unaware.join(",")}`);
           lines.push(`- ${core}${tags.length ? ` (${tags.join("|")})` : ""}`);
         }
-      }
-    }
-    if (facts.length) {
-      if (lines.length) lines.push("");
-      lines.push("[핵심사실]");
-      for (const f of facts) {
-        const who = String(f.who || "").trim();
-        const showTag = who && who !== "공통" && !String(f.text || "").startsWith(who);
-        lines.push(showTag ? `- [${who}] ${f.text}` : `- ${f.text}`);
       }
     }
     return lines.join("\n");
@@ -538,6 +585,7 @@
     formatTrackerDateLabel,
     normalizeThread,
     normalizeFact,
+    normalizeRelation,
     normalizeQuote,
     normalizeRecollection,
     normalizeScene,

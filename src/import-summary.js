@@ -13,7 +13,8 @@
 2. threads (미해결 장부): 아직 끝나지 않은 약속, 풀리지 않은 감정/갈등, 밝혀지지 않은 비밀·단서, 진행 중인 미해결 일, 현재 유지 중인 상태(부상·위장·위치 등).
    - 이미 해결된 일은 여기에 넣지 말고 scenes에만 넣어.
    - kind는 promise | emotion | secret | pending | state 중 하나.
-3. facts (핵심 사실): 앞으로도 계속 유지될 중요한 설정·관계·배경 사실 (중복 제외, 간결하게).
+3. relations (인물 관계): 인물 사이의 관계·호칭·태도·목격/인지 관계 (한 쌍당 1줄로 깔끔하게).
+4. facts (개인 사실): 오직 메인 캐릭터 또는 페르소나 한 명에게만 해당하는 지속 개인 설정·습관·건강·성향·과거 (중복 제외).
 
 출력 JSON 형식:
 {
@@ -39,10 +40,18 @@
       "unaware": ["비밀·사실 모르는 인물명 (선택)"]
     }
   ],
+  "relations": [
+    {
+      "a": "인물A",
+      "b": "인물B",
+      "dir": "two | one",
+      "label": "관계·호칭·태도 초압축"
+    }
+  ],
   "facts": [
     {
-      "who": "관련 인물 (없으면 빈 문자열)",
-      "text": "계속 유효한 사실 (조사·어미 생략)"
+      "who": "메인 캐릭터명 또는 페르소나명",
+      "text": "계속 유효한 개인 설정·습관·건강·성향 (조사·어미 생략)"
     }
   ]
 }
@@ -54,7 +63,7 @@
 
 규칙:
 - 원문에 없는 내용을 지어내지 마.
-- facts는 인물별로 억지로 쪼개지 마! 공통 사실·관계·배경·조연 관련 내용은 who를 빈 문자열("")로 두고 한 줄로 써. 메인 캐릭터나 페르소나 한 명에게만 딱 해당하는 개인 사실(습관·알레르기·건강·개인 설정 등)일 때만 who에 그 이름을 넣어.
+- 중복 금지: 사건은 scenes, 관계는 relations, 진행 중 약속/비밀/감정/상태는 threads, 개인 고유 사실만 facts에 넣어. (같은 내용을 여러 곳에 중복 저장하지 마!)
 - secret/중요 사실(예: 비밀 연애·정체·거짓말)에서 특정 인물이 아는지/모르는지가 중요하면 aware(아는 사람)·unaware(모르는 사람) 배열에 명시해(메타 지식 방지).
 - JSON 문자열 값 안에서는 큰따옴표(")를 쓰지 말고 작은따옴표(')나 「」를 사용해.
 - 설명·인사말·마크다운 없이 JSON 객체 하나만 출력해.`;
@@ -130,7 +139,10 @@
     const facts = (Array.isArray(parsed?.facts) ? parsed.facts : [])
       .filter((f) => f && (typeof f === "string" ? f.trim() : f.text))
       .map((f) => normalizeFact(typeof f === "string" ? { text: f } : f));
-    return { scenes, threads, facts, salvaged: Boolean(parsed?.__salvaged) };
+    const relations = (Array.isArray(parsed?.relations) ? parsed.relations : [])
+      .map((r) => NS.core.normalizeRelation?.(r))
+      .filter(Boolean);
+    return { scenes, threads, facts, relations, salvaged: Boolean(parsed?.__salvaged) };
   }
 
   function getSavedRawImport() {
@@ -159,6 +171,7 @@
     const allScenes = [];
     const allThreads = [];
     const allFacts = [];
+    const allRelations = [];
     let anySalvaged = false;
 
     if (existingCp && existingCp.totalChunks === chunks.length && existingCp.doneCount > 0 && existingCp.doneCount < chunks.length) {
@@ -166,6 +179,7 @@
       allScenes.push(...(existingCp.scenes || []));
       allThreads.push(...(existingCp.threads || []));
       allFacts.push(...(existingCp.facts || []));
+      allRelations.push(...(existingCp.relations || []));
       anySalvaged = Boolean(existingCp.salvaged);
     }
 
@@ -196,6 +210,7 @@
       allScenes.push(...res.scenes);
       allThreads.push(...res.threads);
       allFacts.push(...res.facts);
+      allRelations.push(...(res.relations || []));
 
       // 각 조각이 끝날 때마다 즉시 체크포인트 저장 (다음 조각 실패 시 처음부터 다시 돌리지 않음!)
       saveCheckpoint({
@@ -205,6 +220,7 @@
         scenes: allScenes,
         threads: allThreads,
         facts: allFacts,
+        relations: allRelations,
         salvaged: anySalvaged,
         updatedAt: Date.now()
       });
@@ -230,8 +246,16 @@
       fSeen.add(k);
       dedupFacts.push(f);
     }
+    const relMap = new Map();
+    for (const r of allRelations) {
+      if (!r || !r.a || !r.b || !r.label) continue;
+      const a = r.a.toLowerCase().trim();
+      const b = r.b.toLowerCase().trim();
+      const key = r.dir === "one" ? `1:${a}->${b}` : `2:${[a, b].sort().join("<->")}`;
+      relMap.set(key, r);
+    }
 
-    return { scenes: allScenes, threads: dedupThreads, facts: dedupFacts, salvaged: anySalvaged, chunks: chunks.length };
+    return { scenes: allScenes, threads: dedupThreads, facts: dedupFacts, relations: [...relMap.values()], salvaged: anySalvaged, chunks: chunks.length };
   }
 
   async function commitImportedData(chatId, analyzed, { markCurrentFolded = false } = {}) {
@@ -241,6 +265,7 @@
     const scenes = Array.isArray(analyzed?.scenes) ? analyzed.scenes : [];
     const threads = Array.isArray(analyzed?.threads) ? analyzed.threads : [];
     const facts = Array.isArray(analyzed?.facts) ? analyzed.facts : [];
+    const relations = Array.isArray(analyzed?.relations) ? analyzed.relations : [];
 
     if (scenes.length) {
       await NS.db.upsertScenes(chatId, scenes);
@@ -269,6 +294,23 @@
     }
 
     const nextSettings = { ...entry.ledger.settings };
+    if (relations.length) {
+      const relKey = (r) => {
+        const a = String(r.a || "").toLowerCase().trim();
+        const b = String(r.b || "").toLowerCase().trim();
+        return r.dir === "one" ? `1:${a}->${b}` : `2:${[a, b].sort().join("<->")}`;
+      };
+      const curRels = Array.isArray(nextSettings.relations) ? nextSettings.relations.map((r) => ({ ...r })) : [];
+      for (const nr of relations) {
+        const clean = NS.core.normalizeRelation?.(nr);
+        if (!clean) continue;
+        const k = relKey(clean);
+        const idx = curRels.findIndex((x) => relKey(x) === k);
+        if (idx >= 0) curRels[idx] = { ...curRels[idx], ...clean, id: curRels[idx].id };
+        else curRels.push(clean);
+      }
+      nextSettings.relations = curRels;
+    }
     if (markCurrentFolded) {
       const allMsgs = await NS.db.fetchAllChatMessages(chatId);
       const windowMsgs = Math.max(10, Number(nextSettings.windowTurns || 30) * 2);
@@ -287,7 +329,7 @@
       settings: nextSettings
     });
 
-    return { addedScenes: scenes.length, addedThreads, addedFacts };
+    return { addedScenes: scenes.length, addedThreads, addedFacts, addedRelations: relations.length };
   }
 
   NS.importer = { analyzeSummaryText, commitImportedData, getSavedRawImport, recoverLastImport, getCheckpointInfo, clearCheckpoint };
