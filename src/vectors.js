@@ -305,6 +305,16 @@
     } catch (_) {}
   }
 
+  async function clearChatVectors(chatId) {
+    try {
+      const vEntry = getEntry(chatId);
+      vEntry.map.clear();
+      if (vEntry.missingTable) return;
+      const { sb, userId } = getSB();
+      await sb.from(TABLE).delete().eq("user_id", userId).eq("chat_id", String(chatId));
+    } catch (_) {}
+  }
+
   function requestStop(chatId) {
     if (chatId) stopRequests.add(String(chatId));
   }
@@ -366,6 +376,7 @@
     ensureLoaded,
     embedAndSaveScenes,
     deleteVector,
+    clearChatVectors,
     searchSimilar,
     getStats,
     requestStop,

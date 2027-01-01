@@ -199,6 +199,52 @@
     return true;
   }
 
+  /** 이 방의 모든 기억(장면·장부·인물 정보·수첩·챕터·트래커·벡터)을 비우고 사용자 설정(모델·창 크기 등)은 유지 */
+  async function clearRoomMemory(chatId) {
+    const { sb, userId } = getSB();
+    const { TABLES } = NS.config;
+    const key = String(chatId);
+
+    const { error } = await sb
+      .from(TABLES.scenes)
+      .delete()
+      .eq("user_id", userId)
+      .eq("chat_id", key);
+    if (error && !isMissingTable(error)) throw formatErr("장면 카드 전체 삭제 실패", error);
+
+    if (NS.vectors?.clearChatVectors) {
+      await NS.vectors.clearChatVectors(key).catch(() => {});
+    }
+
+    const entry = getEntry(key);
+    const prevSettings = entry.ledger?.settings || NS.config.normalizeSettings({});
+    const nextSettings = NS.config.normalizeSettings({
+      ...prevSettings,
+      hiddenPeople: [],
+      chapters: [],
+      places: [],
+      keepsakes: [],
+      trackers: [],
+      notebook: [],
+      dismissedConflicts: [],
+      lastFoldedIndex: -1,
+      lastFoldedMsgId: "",
+      lastFoldedAt: 0
+    });
+    const nextLedger = {
+      chat_id: key,
+      threads: [],
+      facts: [],
+      settings: nextSettings
+    };
+    await saveLedger(key, nextLedger);
+    entry.scenes = [];
+    entry.loaded = true;
+    entry.error = "";
+    try { localStorage.removeItem("ujoo_mem_import_checkpoint"); } catch (_) {}
+    return true;
+  }
+
   /** 무한 스크롤 상태와 무관하게 항상 Supabase DB(user_messages)에서 전체 대화 조회 */
   async function fetchAllChatMessages(chatId) {
     const { api, sb, userId } = getSB();
@@ -243,6 +289,7 @@
     saveLedger,
     upsertScenes,
     deleteScene,
+    clearRoomMemory,
     fetchAllChatMessages,
     getSchemaError
   };

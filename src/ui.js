@@ -1704,7 +1704,7 @@
       const cp = NS.importer.getCheckpointInfo?.();
       return `<div class="um-scroll is-tab-top">
         ${backBtn}
-        <div class="um-muted">기존 요약/타임라인을 붙여넣으면 AI가 <b>지나간 이야기</b>와 <b>진행 중인 일 / 인물 정보</b>로 자동 분류합니다. (긴 요약은 약 9,000자씩 나눠 자동 저장하며 진행합니다.)</div>
+        <div class="um-muted">기존 요약/타임라인을 붙여넣으면 AI가 <b>지나간 이야기</b>와 <b>진행 중인 일 / 인물 정보</b>로 자동 분류합니다. (긴 요약은 약 9,000자씩 나눠 자동 저장하며 진행합니다.)<br>※ 기존 기억이 있을 때 가져오면 덮어쓰지 않고 뒤에 추가돼요. 새로 다시 채우려면 먼저 <b>설정 → 전체 비우기</b>를 눌러 주세요.</div>
         ${cp && cp.doneCount < cp.totalChunks ? `<div class="um-info">이전 분할 작업이 저장돼 있어요: <b>${cp.doneCount}/${cp.totalChunks}</b> 완료 (같은 텍스트로 다시 누르면 <b>${cp.doneCount + 1}번째부터 이어서</b> 진행됩니다.)</div>` : ""}
         <div class="um-field">
           <label>분류에 사용할 모델</label>
@@ -1829,6 +1829,15 @@
       ${extractedCount > 0 ? `<button type="button" class="um-menu-card" data-go="people">
         <div><b>등장인물 관리</b><span>추출된 등장인물 ${extractedCount}명 삭제</span></div><span>›</span>
       </button>` : ""}
+      <div class="um-card" style="border-color:#5b2b34">
+        <div class="um-row" style="gap:10px;align-items:center">
+          <div style="flex:1;min-width:0">
+            <b style="color:#ff9aa5;font-size:13px">이 방 우주서재 전체 비우기</b>
+            <div class="um-muted">기억·장면·수첩·트래커·챕터를 모두 비워요. 모델·창 크기 등 설정은 유지됩니다.</div>
+          </div>
+          <button type="button" class="um-btn danger" data-act="clear-room-memory" ${foldBusy || importBusy ? "disabled" : ""}>전체 비우기</button>
+        </div>
+      </div>
     </div>`;
   }
 
@@ -2473,6 +2482,25 @@
               embedBusy = false;
               renderModal();
             }
+            return;
+          }
+          if (act === "clear-room-memory") {
+            confirmAction(
+              "이 대화방의 우주서재 기억(장면·진행 중인 일·인물 정보·수첩·트래커·챕터)을 모두 비울까요?\n(모델·창 크기 등 설정과 본 채팅·요약은 그대로 유지돼요.)",
+              async () => {
+                try {
+                  await NS.db.clearRoomMemory(ch.id);
+                  pendingImport = null;
+                  editingItem = null;
+                  statusMessage = "";
+                  showNotice("이 방 우주서재를 모두 비웠어요.");
+                  renderModal();
+                } catch (err) {
+                  showNotice(err?.message || "전체 비우기에 실패했어요.", true);
+                }
+              },
+              true
+            );
             return;
           }
           if (act === "stop-fold") {
