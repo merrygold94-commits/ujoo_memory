@@ -331,11 +331,22 @@
     return "";
   }
 
-  /** 트래커 만료 여부: 기한·카운트다운(dday / D-Day / 남음 / 잔여 / D-)인데 작중 현재 날짜보다 이전이면 만료 */
+  /** 트래커 만료 여부: 수동 상태(expired/active) 우선, 자동(auto)일 땐 날짜/종료일 기준 */
   function isTrackerExpired(tracker, baseDateRaw) {
+    const t = tracker || {};
+    if (t.state === "expired") return true;
+    if (t.state === "active") return false;
     const base = parseShortDate(baseDateRaw);
     if (!base) return false;
-    const t = tracker || {};
+    const baseDay = new Date(base.getFullYear(), base.getMonth(), base.getDate()).getTime();
+    // 종료일(endDate)이 명시돼 있으면 종료일 기준 만료 판단
+    if (t.endDate) {
+      const endDt = parseShortDate(t.endDate);
+      if (endDt) {
+        const endDay = new Date(endDt.getFullYear(), endDt.getMonth(), endDt.getDate()).getTime();
+        return endDay < baseDay;
+      }
+    }
     const v = String(t.value || "").trim();
     const label = String(t.label || "").trim();
     const dStr = String(t.date || "").trim();
@@ -350,31 +361,38 @@
     const targetDate = parseShortDate(targetPart);
     if (!targetDate) return false;
 
-    const baseDay = new Date(base.getFullYear(), base.getMonth(), base.getDate()).getTime();
     const targetDay = new Date(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate()).getTime();
     return targetDay < baseDay;
   }
 
-  /** 시작일("25/6/20부터")이 있는 N일째 트래커의 실시간 일수 계산 */
+  /** 시작일("25/6/20부터")이 있는 N일째 트래커의 실시간 일수 계산 (종료일/만료 시 고정) */
   function computeLiveTrackerValue(tracker, baseDateRaw) {
     const t = tracker || {};
     const v = String(t.value || "").trim();
     const dStr = String(t.date || "").trim();
-    const base = parseShortDate(baseDateRaw);
-    if (base && (dStr.includes("부터") || t.kind === "since" || /\d+\s*일\s*째/.test(v))) {
+    const isSince = dStr.includes("부터") || t.kind === "since" || /\d+\s*일\s*째/.test(v);
+    if (isSince) {
       const startDate = parseShortDate(dStr);
-      if (startDate) {
-        const diffDays = Math.floor((new Date(base.getFullYear(), base.getMonth(), base.getDate()) - new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate())) / 86400000);
-        if (diffDays >= 0) return `${diffDays + 1}일째`;
+      // 종료일이 있으면 시작~종료 총 일수 표시
+      const refRaw = t.endDate || (t.state === "expired" ? "" : baseDateRaw);
+      const refDate = parseShortDate(refRaw);
+      if (startDate && refDate) {
+        const diffDays = Math.floor((new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate()) - new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate())) / 86400000);
+        if (diffDays >= 0) return t.endDate ? `총 ${diffDays + 1}일` : `${diffDays + 1}일째`;
       }
     }
     return v;
   }
 
-  /** 트래커 날짜 표기 통일: D-N → 24/1/10, N일째 → 24/5/16부터, 기간 → 24/5/16~24/5/23 */
+  /** 트래커 날짜 표기 통일: D-N → 24/1/10, N일째 → 24/5/16부터, 기간/종료일 → 24/5/16~24/5/23 */
   function formatTrackerDateLabel(tracker, baseDateRaw) {
     const v = String(tracker?.value || "").trim();
     const d = String(tracker?.date || "").trim();
+    const endD = String(tracker?.endDate || "").trim();
+    if (d && endD) {
+      const startClean = d.replace(/부터\s*$/, "").split("~")[0].trim();
+      return `${startClean}~${endD}`;
+    }
     if (d) {
       if (d.includes("~") || d.includes("부터")) return d;
       if (/\d+\s*일\s*째/.test(v)) return `${d}부터`;

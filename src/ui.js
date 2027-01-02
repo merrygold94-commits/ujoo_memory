@@ -1694,7 +1694,17 @@
       : notePopupKind === "trackers"
         ? `<div class="um-field"><label>이름</label><input id="umExTkLabel" value="${e(curN.label || "")}" placeholder="예: 대본 리딩"></div>
            <div class="um-field"><label>값</label><input id="umExTkVal" value="${e(curN.value || "")}" placeholder="예: D-7 / 4일째 / 기간"></div>
-           <div class="um-field"><label>날짜 · 기간 (비우면 자동 계산)</label><input id="umExTkDate" value="${e(curN.date || "")}" placeholder="예: 24/1/10 · 24/5/16부터 · 24/5/16~24/5/23"></div>`
+           <div class="um-grid2">
+             <div class="um-field"><label>시작 · 기준 날짜</label><input id="umExTkDate" value="${e(curN.date || "")}" placeholder="예: 25/6/20부터"></div>
+             <div class="um-field"><label>종료 날짜 (선택)</label><input id="umExTkEndDate" value="${e(curN.endDate || "")}" placeholder="예: 25/6/21"></div>
+           </div>
+           <div class="um-field"><label>상태</label>
+             <select id="umExTkState">
+               <option value="auto" ${!curN.state || curN.state === "auto" ? "selected" : ""}>자동 (날짜 기준)</option>
+               <option value="expired" ${curN.state === "expired" ? "selected" : ""}>기한 지남 (수동)</option>
+               <option value="active" ${curN.state === "active" ? "selected" : ""}>진행 중 (수동 유지)</option>
+             </select>
+           </div>`
         : notePopupKind === "places"
           ? `<div class="um-field"><label>장소명</label><input id="umExPlName" value="${e(curN.name || "")}" placeholder="예: 제작사 본사 7층"></div>
              <div class="um-field"><label>특징 · 변화</label><textarea id="umExPlDetail" style="min-height:70px" placeholder="장소에 대한 기억이나 변화">${e(curN.detail || "")}</textarea></div>`
@@ -2339,10 +2349,13 @@
                 ? NS.core.extractLatestDate(ch?.messages || [], entry.scenes || [])
                 : "";
               const rawDate = document.getElementById("umExTkDate")?.value.trim() || "";
+              const endDate = document.getElementById("umExTkEndDate")?.value.trim() || "";
+              const stateRaw = document.getElementById("umExTkState")?.value || "auto";
+              const state = ["auto", "expired", "active"].includes(stateRaw) ? stateRaw : "auto";
               const date = NS.core.formatTrackerDateLabel
-                ? NS.core.formatTrackerDateLabel({ value, date: rawDate }, baseDate)
+                ? NS.core.formatTrackerDateLabel({ value, date: rawDate, endDate }, baseDate)
                 : (rawDate || ((baseDate && NS.core.computeTrackerDate) ? NS.core.computeTrackerDate(value, baseDate) : ""));
-              item = { ...(prevItem || {}), id: targetId || NS.core.genId("tk"), label, value, date, kind: prevItem?.kind || "note" };
+              item = { ...(prevItem || {}), id: targetId || NS.core.genId("tk"), label, value, date, endDate, state, kind: prevItem?.kind || "note" };
             } else if (kind === "places") {
               const name = document.getElementById("umExPlName")?.value.trim() || "";
               const detail = document.getElementById("umExPlDetail")?.value.trim() || "";

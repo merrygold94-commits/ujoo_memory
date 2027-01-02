@@ -117,6 +117,8 @@
           label,
           value,
           date: String(t.date || "").trim().slice(0, 40),
+          endDate: String(t.endDate || "").trim().slice(0, 40),
+          state: ["auto", "expired", "active"].includes(t.state) ? t.state : "auto",
           kind: ["dday", "since", "cycle", "note"].includes(t.kind) ? t.kind : "note"
         };
       }, 40),
