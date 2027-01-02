@@ -102,8 +102,9 @@
       : null;
     if (extras) {
       extras.orderOpts = { charName: chara?.name || "", personaName: activePersona?.name || "" };
-      const latestTimed = [...(entry.scenes || [])].reverse().find((sc) => sc?.time_label);
-      extras.baseDate = latestTimed?.time_label || "";
+      extras.baseDate = typeof NS.core.extractLatestDate === "function"
+        ? NS.core.extractLatestDate(msgs, entry.scenes || [])
+        : (([...(entry.scenes || [])].reverse().find((sc) => sc?.time_label)?.time_label) || "");
     }
     const recall = NS.core.renderRecalledMemory(recalledList.map((x) => x.scene), extras);
 

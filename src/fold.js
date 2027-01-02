@@ -53,6 +53,7 @@ OOC나 메타 대화((OOC: ...), [OOC: ...])는 무시해.
   "place_notes": [{ "name": "장소명", "detail": "특징·변화 초압축 (선택)" }],
   "keepsakes": [{ "name": "소중한 물건", "owner": "소유자", "detail": "의미·출처 초압축 (선택)" }],
   "trackers": [{ "label": "기념일·일정명", "value": "예: D-7 / 4일째 / 기간", "date": "D-N→24/1/10 · N일째→24/5/16부터 · 기간→24/5/16~24/5/23", "kind": "dday | since | cycle | note" }],
+  "remove_tracker_ids": ["기한이 지났거나 이미 끝난 사건의 기존 트래커 id"],
   "notebook": [{ "who": "인물명", "text": "새로 알게 된 취향·속마음·다짐 한 줄 (선택)" }]
 }
 
@@ -74,6 +75,7 @@ OOC나 메타 대화((OOC: ...), [OOC: ...])는 무시해.
 - secret/중요 사실(예: 비밀 연애·정체·거짓말)에서 특정 인물이 아는지/모르는지가 중요하면 aware(아는 사람)·unaware(모르는 사람) 배열에 명시해(메타 지식 방지).
 - recollections는 잠들었거나 술·열·부재 등으로 기억이 흐릿하거나(partial) 못 하는(none) 인물이 있거나, 입장 차가 클 때만 적어.
 - trackers 날짜(date) 표기 통일: D-N/D+N은 날짜만(예: 24/1/10), N일째는 '날짜부터'(예: 24/5/16부터), 기한·기간은 '시작~끝'(예: 24/5/16~24/5/23)으로 적어.
+- trackers 정리 규칙(중요): '90분 잔여', '약 3시간 남음' 같은 일시적 분·시간 카운트다운은 새로 만들지 말고 중요한 날짜 일정(D-Day)이나 지속 기념일(N일째)만 남겨. 기존 트래커 목록 중 이번 대화에서 기한이 지났거나 사건이 종료/회복된 항목의 id는 반드시 remove_tracker_ids에 넣어 정리해. 같은 사건을 새 label로 중복 생성하지 말고 기존 label을 재사용해 덮어써.
 - place_notes/keepsakes/trackers/notebook은 원문에 새로 분명하게 나온 항목만 적고, 없으면 빈 배열([])로 둬.
 - 기존 장부 목록의 id 중 이번에 명확히 해결·종료된 것만 resolved_thread_ids에 넣어.
 - 설명, 인사말, 마크다운 없이 JSON 객체 하나만 출력해.`;
@@ -168,8 +170,10 @@ OOC나 메타 대화((OOC: ...), [OOC: ...])는 무시해.
       (x) => String(x.name || "").toLowerCase().trim(),
       (r) => r?.name && r?.detail ? { id: genId("ks"), name: String(r.name).trim(), owner: String(r.owner || "").trim(), detail: String(r.detail).trim() } : null
     );
+    const removedTrackerIds = new Set((Array.isArray(parsed?.remove_tracker_ids) ? parsed.remove_tracker_ids : []).map(String));
+    const baseTrackers = (Array.isArray(prevSettings.trackers) ? prevSettings.trackers : []).filter((t) => t && !removedTrackerIds.has(String(t.id)));
     const nextTrackers = mergeByKey(
-      prevSettings.trackers, parsed?.trackers,
+      baseTrackers, parsed?.trackers,
       (x) => String(x.label || "").toLowerCase().trim(),
       (r) => r?.label && r?.value ? { id: genId("tk"), label: String(r.label).trim(), value: String(r.value).trim(), date: String(r.date || "").trim(), kind: ["dday", "since", "cycle", "note"].includes(r.kind) ? r.kind : "note" } : null
     );
@@ -314,6 +318,11 @@ OOC나 메타 대화((OOC: ...), [OOC: ...])는 무시해.
         }).join("\n")
         : "(없음)";
 
+      const curTrackers = Array.isArray(settings.trackers) ? settings.trackers : [];
+      const trackerSummary = curTrackers.length
+        ? curTrackers.map((t) => `- id:${t.id} ${t.label} · ${t.value}${t.date ? ` (${t.date})` : ""}`).join("\n")
+        : "(없음)";
+
       options.onStatus?.(`대화 ${slice.length}개(#${startIdx}~#${endIdx}) 정리 중…`);
 
       const raw = await NS.core.callJsonWithFallback({
@@ -322,7 +331,7 @@ OOC나 메타 대화((OOC: ...), [OOC: ...])는 무시해.
           { role: "system", content: FOLD_PROMPT },
           {
             role: "user",
-            content: `【현재 미해결 장부】\n${openSummary}\n\n【정리할 대화 (${slice.length}개 메시지, #${startIdx}~#${endIdx})】\n${transcript}`
+            content: `【현재 미해결 장부】\n${openSummary}\n\n【현재 트래커】\n${trackerSummary}\n\n【정리할 대화 (${slice.length}개 메시지, #${startIdx}~#${endIdx})】\n${transcript}`
           }
         ],
         maxTokens: 8192,

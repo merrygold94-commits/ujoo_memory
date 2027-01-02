@@ -313,6 +313,64 @@
     return "";
   }
 
+  /** 최근 메시지(상태창 포함)에서 가장 최신 작중 날짜 추출, 없으면 최신 장면 time_label 사용 */
+  function extractLatestDate(messages, scenes) {
+    const msgs = Array.isArray(messages) ? messages : [];
+    for (let i = msgs.length - 1; i >= Math.max(0, msgs.length - 8); i--) {
+      const txt = String(msgs[i]?.text || msgs[i]?.content || "").replace(/<[^>]+>/g, " ");
+      const m1 = txt.match(/(20\d{2})\s*[-/.년]\s*(\d{1,2})\s*[-/.월]\s*(\d{1,2})/);
+      if (m1) return `${m1[1]}/${Number(m1[2])}/${Number(m1[3])}`;
+      const m2 = txt.match(/(?<!\d)(\d{2})\s*[/]\s*(\d{1,2})\s*[/]\s*(\d{1,2})(?!\d)/);
+      if (m2) return `20${m2[1]}/${Number(m2[2])}/${Number(m2[3])}`;
+    }
+    const list = Array.isArray(scenes) ? scenes : [];
+    for (let i = list.length - 1; i >= 0; i--) {
+      const parsed = parseShortDate(list[i]?.time_label || "");
+      if (parsed) return formatShortDate(parsed);
+    }
+    return "";
+  }
+
+  /** 트래커 만료 여부: 기한·카운트다운(dday / D-Day / 남음 / 잔여 / D-)인데 작중 현재 날짜보다 이전이면 만료 */
+  function isTrackerExpired(tracker, baseDateRaw) {
+    const base = parseShortDate(baseDateRaw);
+    if (!base) return false;
+    const t = tracker || {};
+    const v = String(t.value || "").trim();
+    const label = String(t.label || "").trim();
+    const dStr = String(t.date || "").trim();
+    if (dStr.includes("부터") || t.kind === "since" || /\d+\s*일\s*째/.test(v)) return false;
+
+    const isCountdown = t.kind === "dday"
+      || /D\s*-\s*(?:Day|\d+)|남음|잔여|카운트다운|타임리미트/i.test(`${label} ${v}`);
+    if (!isCountdown) return false;
+
+    // 기간이면 종료일 기준, 단일 날짜면 그 날짜 기준
+    const targetPart = dStr.includes("~") ? dStr.split("~").pop().trim() : dStr;
+    const targetDate = parseShortDate(targetPart);
+    if (!targetDate) return false;
+
+    const baseDay = new Date(base.getFullYear(), base.getMonth(), base.getDate()).getTime();
+    const targetDay = new Date(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate()).getTime();
+    return targetDay < baseDay;
+  }
+
+  /** 시작일("25/6/20부터")이 있는 N일째 트래커의 실시간 일수 계산 */
+  function computeLiveTrackerValue(tracker, baseDateRaw) {
+    const t = tracker || {};
+    const v = String(t.value || "").trim();
+    const dStr = String(t.date || "").trim();
+    const base = parseShortDate(baseDateRaw);
+    if (base && (dStr.includes("부터") || t.kind === "since" || /\d+\s*일\s*째/.test(v))) {
+      const startDate = parseShortDate(dStr);
+      if (startDate) {
+        const diffDays = Math.floor((new Date(base.getFullYear(), base.getMonth(), base.getDate()) - new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate())) / 86400000);
+        if (diffDays >= 0) return `${diffDays + 1}일째`;
+      }
+    }
+    return v;
+  }
+
   /** 트래커 날짜 표기 통일: D-N → 24/1/10, N일째 → 24/5/16부터, 기간 → 24/5/16~24/5/23 */
   function formatTrackerDateLabel(tracker, baseDateRaw) {
     const v = String(tracker?.value || "").trim();
@@ -356,11 +414,15 @@
     }
     if (extras && typeof extras === "object") {
       if (Array.isArray(extras.trackers) && extras.trackers.length) {
-        sections.push(`[트래커]\n${extras.trackers.map((t) => {
-          const dt = formatTrackerDateLabel(t, extras.baseDate || "");
-          // 정확한 날짜가 있으면 AI가 stale D-7/N일째에 헷갈리지 않도록 고정 날짜만 전송
-          return dt ? `- ${t.label}: ${dt}` : `- ${t.label}: ${t.value}`;
-        }).join("\n")}`);
+        const activeTrackers = extras.trackers.filter((t) => !isTrackerExpired(t, extras.baseDate || ""));
+        if (activeTrackers.length) {
+          sections.push(`[트래커]\n${activeTrackers.map((t) => {
+            const dt = formatTrackerDateLabel(t, extras.baseDate || "");
+            const liveVal = computeLiveTrackerValue(t, extras.baseDate || "");
+            if (dt && dt.includes("부터")) return `- ${t.label}: ${liveVal} (${dt})`;
+            return dt ? `- ${t.label}: ${dt}` : `- ${t.label}: ${liveVal}`;
+          }).join("\n")}`);
+        }
       }
       if (Array.isArray(extras.places) && extras.places.length) {
         sections.push(`[관련 장소]\n${extras.places.map((p) => `- ${p.name}: ${p.detail}`).join("\n")}`);
@@ -581,6 +643,9 @@
     groupFactsByPerson,
     parseShortDate,
     formatShortDate,
+    extractLatestDate,
+    isTrackerExpired,
+    computeLiveTrackerValue,
     computeTrackerDate,
     formatTrackerDateLabel,
     normalizeThread,

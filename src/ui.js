@@ -12,7 +12,8 @@
   const OVERLAY_ID = "ujoo-mem-overlay";
 
   let mainView = "memory";       // memory | notes | preview | settings
-  let notePopupKind = "";        // "" | "trackers" | "places" | "keepsakes" | "notebook"
+  let notePopupKind = "";        // "" | "chapters" | "trackers" | "places" | "keepsakes" | "notebook"
+  let notePopupEditId = "";      // "" for add, item id for edit
   let focusPerson = "__all__";   // "__all__" | name
   let onlyRecalled = false;
   let expandThreads = false;
@@ -1644,7 +1645,7 @@
     const renderMiniList = (items, kind, fmt) => items.length
       ? `<div class="um-note-scroll"><div class="um-group">${items.map((it) => `
           <div class="um-person-chip-row">
-            <div style="min-width:0;flex:1;font-size:12.6px;color:#e8e6f0;line-height:1.45">${fmt(it)}</div>
+            <div style="min-width:0;flex:1;font-size:12.6px;color:#e8e6f0;line-height:1.45;cursor:pointer" data-act="edit-extra" data-kind="${kind}" data-id="${e(it.id)}" title="눌러서 수정">${fmt(it)}</div>
             <button type="button" class="um-btn danger" style="padding:4px 9px;font-size:11.5px" data-act="del-extra" data-kind="${kind}" data-id="${e(it.id)}">삭제</button>
           </div>`).join("")}</div></div>`
       : `<div class="um-empty" style="padding:14px 12px">아직 저장된 항목이 없어요.</div>`;
@@ -1660,17 +1661,22 @@
           </div>
           ${g.items.map((it) => `
             <div class="um-person-chip-row">
-              <div style="min-width:0;flex:1;font-size:12.6px;color:#e8e6f0;line-height:1.45">- ${e(it.text)}</div>
+              <div style="min-width:0;flex:1;font-size:12.6px;color:#e8e6f0;line-height:1.45;cursor:pointer" data-act="edit-extra" data-kind="${kind}" data-id="${e(it.id)}" title="눌러서 수정">- ${e(it.text)}</div>
               <button type="button" class="um-btn danger" style="padding:4px 9px;font-size:11.5px" data-act="del-extra" data-kind="${kind}" data-id="${e(it.id)}">삭제</button>
             </div>`).join("")}
         </div>`).join("")}</div></div>`;
     };
 
+    const isEditingNote = Boolean(notePopupKind && notePopupEditId);
+    const editingNoteItem = isEditingNote
+      ? (Array.isArray(s[notePopupKind]) ? s[notePopupKind].find((x) => String(x?.id) === String(notePopupEditId)) : null)
+      : null;
     const popupTitleMap = {
-      trackers: "트래커 추가",
-      places: "장소 기억 추가",
-      keepsakes: "소중한 물건 추가",
-      notebook: "인물 수첩 메모 추가"
+      chapters: "챕터",
+      trackers: "트래커",
+      places: "장소 기억",
+      keepsakes: "소중한 물건",
+      notebook: "인물 수첩 메모"
     };
     const latestSceneTime = (() => {
       const list = Array.isArray(entry.scenes) ? entry.scenes : [];
@@ -1680,26 +1686,31 @@
       }
       return "";
     })();
-    const popupFields = notePopupKind === "trackers"
-      ? `<div class="um-field"><label>이름</label><input id="umExTkLabel" placeholder="예: 대본 리딩"></div>
-         <div class="um-field"><label>값</label><input id="umExTkVal" placeholder="예: D-7 / 4일째 / 기간"></div>
-         <div class="um-field"><label>날짜 · 기간 (비우면 자동 계산)</label><input id="umExTkDate" placeholder="예: 24/1/10 · 24/5/16부터 · 24/5/16~24/5/23"></div>`
-      : notePopupKind === "places"
-        ? `<div class="um-field"><label>장소명</label><input id="umExPlName" placeholder="예: 제작사 본사 7층"></div>
-           <div class="um-field"><label>특징 · 변화</label><textarea id="umExPlDetail" style="min-height:70px" placeholder="장소에 대한 기억이나 변화"></textarea></div>`
-        : notePopupKind === "keepsakes"
-          ? `<div class="um-field"><label>소유자 (인물명)</label><input id="umExKsOwner" placeholder="예: 이도하"></div>
-             <div class="um-field"><label>물건명</label><input id="umExKsName" placeholder="예: 은반지"></div>
-             <div class="um-field"><label>의미 · 출처</label><textarea id="umExKsDetail" style="min-height:66px" placeholder="어떤 의미가 담긴 물건인지"></textarea></div>`
-          : notePopupKind === "notebook"
-            ? `<div class="um-field"><label>인물명</label><input id="umExNbWho" placeholder="예: 이도하"></div>
-               <div class="um-field"><label>메모</label><textarea id="umExNbText" style="min-height:70px" placeholder="속마음 · 취향 · 다짐"></textarea></div>`
-            : "";
+    const curN = editingNoteItem || {};
+    const popupFields = notePopupKind === "chapters"
+      ? `<div class="um-field"><label>챕터 제목</label><input id="umExChTitle" value="${e(curN.title || "")}" placeholder="예: 1장. 첫 만남"></div>
+         <div class="um-field"><label>시간대 (선택)</label><input id="umExChTime" value="${e(curN.time_label || "")}" placeholder="예: 5/16 ~ 5/20"></div>
+         <div class="um-field"><label>요약</label><textarea id="umExChSummary" style="min-height:80px" placeholder="챕터 요약">${e(curN.summary || "")}</textarea></div>`
+      : notePopupKind === "trackers"
+        ? `<div class="um-field"><label>이름</label><input id="umExTkLabel" value="${e(curN.label || "")}" placeholder="예: 대본 리딩"></div>
+           <div class="um-field"><label>값</label><input id="umExTkVal" value="${e(curN.value || "")}" placeholder="예: D-7 / 4일째 / 기간"></div>
+           <div class="um-field"><label>날짜 · 기간 (비우면 자동 계산)</label><input id="umExTkDate" value="${e(curN.date || "")}" placeholder="예: 24/1/10 · 24/5/16부터 · 24/5/16~24/5/23"></div>`
+        : notePopupKind === "places"
+          ? `<div class="um-field"><label>장소명</label><input id="umExPlName" value="${e(curN.name || "")}" placeholder="예: 제작사 본사 7층"></div>
+             <div class="um-field"><label>특징 · 변화</label><textarea id="umExPlDetail" style="min-height:70px" placeholder="장소에 대한 기억이나 변화">${e(curN.detail || "")}</textarea></div>`
+          : notePopupKind === "keepsakes"
+            ? `<div class="um-field"><label>소유자 (인물명)</label><input id="umExKsOwner" value="${e(curN.owner || "")}" placeholder="예: 이도하"></div>
+               <div class="um-field"><label>물건명</label><input id="umExKsName" value="${e(curN.name || "")}" placeholder="예: 은반지"></div>
+               <div class="um-field"><label>의미 · 출처</label><textarea id="umExKsDetail" style="min-height:66px" placeholder="어떤 의미가 담긴 물건인지">${e(curN.detail || "")}</textarea></div>`
+            : notePopupKind === "notebook"
+              ? `<div class="um-field"><label>인물명</label><input id="umExNbWho" value="${e(curN.who || "")}" placeholder="예: 이도하"></div>
+                 <div class="um-field"><label>메모</label><textarea id="umExNbText" style="min-height:70px" placeholder="속마음 · 취향 · 다짐">${e(curN.text || "")}</textarea></div>`
+              : "";
 
     const popupHtml = notePopupKind
       ? `<div class="um-note-popup-bg" data-act="close-note-popup">
            <div class="um-note-popup" onclick="event.stopPropagation()">
-             <h4>${e(popupTitleMap[notePopupKind] || "추가")}</h4>
+             <h4>${e(popupTitleMap[notePopupKind] || "항목")} ${editingNoteItem ? "수정" : "추가"}</h4>
              ${popupFields}
              <div class="um-row" style="justify-content:flex-end;margin-top:4px">
                <button type="button" class="um-btn" data-act="close-note-popup">취소</button>
@@ -1725,12 +1736,24 @@
       <section class="um-sec">
         <div class="um-sec-head">
           <span class="um-sec-title">트래커 <span class="um-sec-count">${trackers.length}</span></span>
-          <div class="um-sec-actions"><button type="button" class="um-pill-btn" data-act="open-note-popup" data-kind="trackers">＋ 추가</button></div>
+          <div class="um-sec-actions">
+            ${(() => {
+              const liveBase = NS.core.extractLatestDate ? NS.core.extractLatestDate(ch?.messages || [], entry.scenes || []) : latestSceneTime;
+              const expCount = NS.core.isTrackerExpired ? trackers.filter((t) => NS.core.isTrackerExpired(t, liveBase)).length : 0;
+              return expCount > 0 ? `<button type="button" class="um-pill-btn" style="border-color:#7e3a4e;color:#ffb8c9;background:#341c25" data-act="clear-expired-trackers">만료 정리 ${expCount}</button>` : "";
+            })()}
+            <button type="button" class="um-pill-btn" data-act="open-note-popup" data-kind="trackers">＋ 추가</button>
+          </div>
         </div>
-        ${renderMiniList(trackers, "trackers", (t) => {
-          const dt = NS.core.formatTrackerDateLabel ? NS.core.formatTrackerDateLabel(t, latestSceneTime) : (t.date || "");
-          return `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><b>${e(t.label)}</b><span class="um-muted">· ${e(t.value)}</span>${dt ? `<span class="um-meta-chip">◷ ${e(dt)}</span>` : ""}</div>`;
-        })}
+        ${(() => {
+          const liveBase = NS.core.extractLatestDate ? NS.core.extractLatestDate(ch?.messages || [], entry.scenes || []) : latestSceneTime;
+          return renderMiniList(trackers, "trackers", (t) => {
+            const dt = NS.core.formatTrackerDateLabel ? NS.core.formatTrackerDateLabel(t, liveBase) : (t.date || "");
+            const liveVal = NS.core.computeLiveTrackerValue ? NS.core.computeLiveTrackerValue(t, liveBase) : t.value;
+            const expired = NS.core.isTrackerExpired ? NS.core.isTrackerExpired(t, liveBase) : false;
+            return `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap${expired ? ";opacity:0.62" : ""}"><b>${e(t.label)}</b><span class="um-muted">· ${e(liveVal)}</span>${dt ? `<span class="um-meta-chip">◷ ${e(dt)}</span>` : ""}${expired ? `<span class="um-meta-chip secret">기한 지남</span>` : ""}</div>`;
+          });
+        })()}
       </section>
 
       <section class="um-sec">
@@ -2243,6 +2266,18 @@
           if (act === "inline-add-relation") { editingItem = { type: "relation", id: "__new__" }; return renderModal(); }
           if (act === "inline-add-fact") { editingItem = { type: "fact", id: "__new__" }; return renderModal(); }
           if (act === "inline-add-scene") { editingItem = { type: "scene", id: "__new__" }; return renderModal(); }
+          if (act === "clear-expired-trackers") {
+            const liveBase = NS.core.extractLatestDate ? NS.core.extractLatestDate(ch?.messages || [], entry.scenes || []) : "";
+            const prev = Array.isArray(entry.ledger.settings?.trackers) ? entry.ledger.settings.trackers : [];
+            const next = prev.filter((t) => !(NS.core.isTrackerExpired && NS.core.isTrackerExpired(t, liveBase)));
+            const removed = prev.length - next.length;
+            if (!removed) return showNotice("기한 지난 트래커가 없어요.");
+            return confirmAction(`기한 지난 트래커 ${removed}개를 한 번에 삭제할까요?`, async () => {
+              await NS.db.saveLedger(ch.id, { ...entry.ledger, settings: { ...entry.ledger.settings, trackers: next } });
+              showNotice(`기한 지난 트래커 ${removed}개를 정리했어요.`);
+              renderModal();
+            }, true);
+          }
           if (act === "toggle-resolved") { showResolved = !showResolved; return renderModal(); }
           if (act === "manage-back") { manageSection = "menu"; pendingImport = null; return renderModal(); }
           if (act === "dismiss-conflict") {
@@ -2271,54 +2306,68 @@
           }
           if (act === "open-note-popup") {
             notePopupKind = el.dataset.kind || "";
+            notePopupEditId = "";
+            return renderModal();
+          }
+          if (act === "edit-extra") {
+            notePopupKind = el.dataset.kind || "";
+            notePopupEditId = el.dataset.id || "";
             return renderModal();
           }
           if (act === "close-note-popup") {
             notePopupKind = "";
+            notePopupEditId = "";
             return renderModal();
           }
           if (act === "add-extra") {
             const kind = el.dataset.kind || "";
             const prevList = Array.isArray(entry.ledger.settings[kind]) ? [...entry.ledger.settings[kind]] : [];
+            const prevItem = notePopupEditId ? prevList.find((x) => String(x?.id) === String(notePopupEditId)) : null;
+            const targetId = prevItem ? prevItem.id : "";
             let item = null;
-            if (kind === "trackers") {
+            if (kind === "chapters") {
+              const title = document.getElementById("umExChTitle")?.value.trim() || "";
+              const time_label = document.getElementById("umExChTime")?.value.trim() || "";
+              const summary = document.getElementById("umExChSummary")?.value.trim() || "";
+              if (!title) return showNotice("챕터 제목을 입력해 주세요.", true);
+              item = { ...(prevItem || {}), id: targetId || NS.core.genId("ch"), title, time_label, summary, scene_ids: prevItem?.scene_ids || [] };
+            } else if (kind === "trackers") {
               const label = document.getElementById("umExTkLabel")?.value.trim() || "";
               const value = document.getElementById("umExTkVal")?.value.trim() || "";
               if (!label || !value) return showNotice("이름과 값을 입력해 주세요.", true);
-              const baseDate = (() => {
-                const list = Array.isArray(entry.scenes) ? entry.scenes : [];
-                for (let i = list.length - 1; i >= 0; i--) {
-                  const parsed = NS.core.parseShortDate?.(list[i]?.time_label || "");
-                  if (parsed) return NS.core.formatShortDate(parsed);
-                }
-                return "";
-              })();
+              const baseDate = NS.core.extractLatestDate
+                ? NS.core.extractLatestDate(ch?.messages || [], entry.scenes || [])
+                : "";
               const rawDate = document.getElementById("umExTkDate")?.value.trim() || "";
               const date = NS.core.formatTrackerDateLabel
                 ? NS.core.formatTrackerDateLabel({ value, date: rawDate }, baseDate)
                 : (rawDate || ((baseDate && NS.core.computeTrackerDate) ? NS.core.computeTrackerDate(value, baseDate) : ""));
-              item = { id: NS.core.genId("tk"), label, value, date, kind: "note" };
+              item = { ...(prevItem || {}), id: targetId || NS.core.genId("tk"), label, value, date, kind: prevItem?.kind || "note" };
             } else if (kind === "places") {
               const name = document.getElementById("umExPlName")?.value.trim() || "";
               const detail = document.getElementById("umExPlDetail")?.value.trim() || "";
               if (!name || !detail) return showNotice("장소명과 특징을 입력해 주세요.", true);
-              item = { id: NS.core.genId("pl"), name, detail };
+              item = { id: targetId || NS.core.genId("pl"), name, detail };
             } else if (kind === "keepsakes") {
               const name = document.getElementById("umExKsName")?.value.trim() || "";
               const owner = document.getElementById("umExKsOwner")?.value.trim() || "";
               const detail = document.getElementById("umExKsDetail")?.value.trim() || "";
               if (!name && !detail) return showNotice("물건명이나 의미를 입력해 주세요.", true);
-              item = { id: NS.core.genId("ks"), name: name || detail.slice(0, 20), owner, detail };
+              item = { id: targetId || NS.core.genId("ks"), name: name || detail.slice(0, 20), owner, detail };
             } else if (kind === "notebook") {
               const who = document.getElementById("umExNbWho")?.value.trim() || "";
               const text = document.getElementById("umExNbText")?.value.trim() || "";
               if (!who || !text) return showNotice("인물명과 메모 내용을 입력해 주세요.", true);
-              item = { id: NS.core.genId("nb"), who, text };
+              item = { id: targetId || NS.core.genId("nb"), who, text };
             }
             if (!item) return;
-            const nextSettings = NS.config.normalizeSettings({ ...entry.ledger.settings, [kind]: [...prevList, item] });
+            const nextList = prevItem
+              ? prevList.map((x) => (String(x?.id) === String(prevItem.id) ? item : x))
+              : [...prevList, item];
+            const nextSettings = NS.config.normalizeSettings({ ...entry.ledger.settings, [kind]: nextList });
             await NS.db.saveLedger(ch.id, { ...entry.ledger, settings: nextSettings });
             notePopupKind = "";
+            notePopupEditId = "";
             showNotice("추가했어요.");
             return renderModal();
           }
